@@ -1,0 +1,158 @@
+import 'package:flutter/material.dart';
+import 'core/api_client.dart';
+import 'core/tw_theme.dart';
+import 'core/tw_widgets.dart';
+import 'ui/force_password_screen.dart';
+import 'ui/login_screen.dart';
+import 'ui/marketing/home_page.dart';
+import 'ui/marketing/solution_pages.dart';
+import 'ui/owner_sections_view.dart';
+import 'ui/shell_screen.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const PharmaHubOwnerApp());
+}
+
+class PharmaHubOwnerApp extends StatefulWidget {
+  const PharmaHubOwnerApp({super.key});
+
+  @override
+  State<PharmaHubOwnerApp> createState() => _PharmaHubOwnerAppState();
+}
+
+class _PharmaHubOwnerAppState extends State<PharmaHubOwnerApp> {
+  bool _bootstrapping = true;
+  bool _showLogin = false;
+  Map<String, dynamic>? _user;
+  Map<String, dynamic>? _pharmacy;
+  String? _legalPage;
+  SolutionSpec? _activeSolution;
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreSession();
+  }
+
+  Future<void> _restoreSession() async {
+    await OwnerApiClient.instance.loadToken();
+    if (OwnerApiClient.instance.token != null) {
+      try {
+        final res = await OwnerApiClient.instance.get('/api/auth/me');
+        final user = res['user'] as Map<String, dynamic>;
+        if (user['role'] == 'owner') {
+          _user = user;
+          _pharmacy = res['pharmacy'] as Map<String, dynamic>?;
+        } else {
+          await OwnerApiClient.instance.setToken(null);
+        }
+      } catch (_) {
+        await OwnerApiClient.instance.setToken(null);
+      }
+    }
+    if (mounted) setState(() => _bootstrapping = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget home;
+    if (_bootstrapping) {
+      home = Scaffold(
+        body: ListView(
+          padding: const EdgeInsets.all(24),
+          children: const [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TwSkeleton(width: 200, height: 26),
+            ),
+            SizedBox(height: 18),
+            TwSkeletonCardGrid(count: 4),
+            SizedBox(height: 18),
+            TwSkeletonList(rows: 5),
+          ],
+        ),
+      );
+    } else if (_legalPage != null) {
+      home = Scaffold(
+        appBar: AppBar(
+          title:
+              Text(_legalPage == 'privacy' ? 'Privacy Policy' : 'Terms of Use'),
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => setState(() => _legalPage = null),
+          ),
+        ),
+        body: LegalView(page: _legalPage!),
+      );
+    } else if (_activeSolution != null) {
+      home = SolutionDetailPage(
+        spec: _activeSolution!,
+        onBack: () => setState(() => _activeSolution = null),
+        onSignIn: () => setState(() {
+          _activeSolution = null;
+          _showLogin = true;
+        }),
+        onSelectSolution: (s) => setState(() => _activeSolution = s),
+      );
+    } else if (_user == null && !_showLogin) {
+      home = PharmaHomePage(
+        onSignIn: () => setState(() => _showLogin = true),
+        onOpenLegal: (page) => setState(() => _legalPage = page),
+        onOpenSolution: (spec) => setState(() => _activeSolution = spec),
+      );
+    } else if (_user == null) {
+      home = Stack(
+        children: [
+          OwnerLoginScreen(
+            onLoginSuccess: (payload) => setState(() {
+              _user = payload['user'] as Map<String, dynamic>;
+              _pharmacy = payload['pharmacy'] as Map<String, dynamic>?;
+              _showLogin = false;
+            }),
+            onOpenLegal: (page) => setState(() => _legalPage = page),
+          ),
+          Positioned(
+            top: 16,
+            left: 16,
+            child: SafeArea(
+              child: TextButton.icon(
+                onPressed: () => setState(() => _showLogin = false),
+                icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                label: const Text('Back to Home'),
+              ),
+            ),
+          ),
+        ],
+      );
+    } else if (_user!['must_change_password'] == true) {
+      home = ForcePasswordChangeScreen(
+        user: _user!,
+        onPasswordUpdated: (u) => setState(() => _user = u),
+        onLogout: () => setState(() {
+          _user = null;
+          _pharmacy = null;
+          _showLogin = false;
+        }),
+      );
+    } else {
+      home = OwnerShell(
+        user: _user!,
+        pharmacy: _pharmacy ?? {},
+        onPharmacyChanged: (p) => setState(() => _pharmacy = p),
+        onLogout: () => setState(() {
+          _user = null;
+          _pharmacy = null;
+          _showLogin = false;
+        }),
+      );
+    }
+
+    return MaterialApp(
+      title: 'PharmaHub — Smart Pharmacy Software & Owner Portal',
+      debugShowCheckedModeBanner: false,
+      theme: buildOwnerTheme(),
+      home: home,
+    );
+  }
+}

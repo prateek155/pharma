@@ -1,0 +1,744 @@
+const { test, describe, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const sharp = require('sharp');
+
+process.env.USE_MOCK_STORE = 'true';
+process.env.NODE_ENV = 'test';
+process.env.PORT = '0';
+
+const { app, server } = require('../src/server');
+const {
+  convertEncryptAndStoreDocument,
+  fetchAndDecryptDocument,
+  inspectRawVaultEntry,
+} = require('../src/services/documentVaultService');
+
+let baseUrl = '';
+
+async function req(method, path, { token, body } = {}) {
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch (_) {}
+  return { status: res.status, json, text, headers: res.headers };
+}
+
+async function solveCaptcha(baseUrl) {
+  const res = await fetch(`${baseUrl}/api/auth/admin-captcha`);
+  const data = await res.json();
+  const match = /^(\d+)\s*([+\-×])\s*(\d+)/.exec(data.question);
+  const a = Number(match[1]);
+  const op = match[2];
+  const b = Number(match[3]);
+  const answer = op === '+' ? a + b : op === '-' ? a - b : a * b;
+  return { challengeId: data.challengeId, question: data.question, answer };
+}
+
+before(async () => {
+  await new Promise((resolve) => {
+    server.listen(0, () => {
+      const addr = server.address();
+      baseUrl = `http://127.0.0.1:${addr.port}`;
+      resolve();
+    });
+  });
+});
+
+after(async () => {
+  await new Promise((resolve) => server.close(resolve));
+});
+
+describe('AES-256-GCM Encrypted .webp Document Vault', () => {
+  test('converts image to .webp, encrypts payload+metadata, hides magic bytes, rejects wrong pharmacyId', async () => {
+    // Create a valid tiny PNG buffer in memory
+    const samplePng = await sharp({
+      create: { width: 120, height: 80, channels: 4, background: { r: 16, g: 185, b: 129, alpha: 1 } },
+    })
+      .png()
+      .toBuffer();
+
+    const stored = await convertEncryptAndStoreDocument({
+      fileBuffer: samplePng,
+      originalName: 'secret-drug-license.png',
+      pharmacyId: 'pharma-alpha',
+      docCategory: 'license',
+      uploadedBy: 'user-1',
+    });
+
+    assert.equal(stored.encryptedFormat, 'aes-256-gcm-webp');
+    assert.ok(stored.id.startsWith('vdoc_'));
+
+    // Raw vault contents MUST NOT contain WEBP/RIFF/PNG headers or filename
+    const rawEntry = inspectRawVaultEntry(stored.id);
+    assert.ok(rawEntry);
+    const rawJson = JSON.stringify(rawEntry);
+    assert.equal(rawJson.includes('secret-drug-license'), false);
+    assert.equal(rawJson.includes('image/webp'), false);
+
+    const rawCipherBytes = Buffer.from(rawEntry.chunks.map((c) => c.b).join(''), 'base64');
+    assert.equal(rawCipherBytes.subarray(0, 4).toString('ascii') === 'RIFF', false);
+    assert.equal(rawCipherBytes.includes(Buffer.from('WEBP')), false);
+
+    // Wrong pharmacyId must fail decryption
+    await assert.rejects(
+      () => fetchAndDecryptDocument({ docId: stored.id, pharmacyId: 'pharma-beta' }),
+      /Forbidden|mismatch/i
+    );
+
+    // Authorized decryption must yield a valid WEBP buffer (RIFF....WEBP)
+    const decrypted = await fetchAndDecryptDocument({ docId: stored.id, pharmacyId: 'pharma-alpha' });
+    assert.equal(decrypted.mimeType, 'image/webp');
+    assert.equal(decrypted.buffer.subarray(0, 4).toString('ascii'), 'RIFF');
+    assert.equal(decrypted.buffer.subarray(8, 12).toString('ascii'), 'WEBP');
+  });
+});
+
+describe('PharmaHub End-to-End SaaS Lifecycle', () => {
+  let adminToken;
+  let ownerToken;
+  let createdPharmacy;
+  let createdDocId;
+
+  test('Super Admin login requires server-side math captcha & starts with zero demo data', async () => {
+    const health = await req('GET', '/api/public/health');
+    assert.equal(health.status, 200);
+    assert.equal(health.json.status, 'ok');
+
+    // Wrong / missing captcha answer must fail
+    const badCap = await req('GET', '/api/auth/admin-captcha');
+    assert.equal(badCap.status, 200);
+    assert.equal(badCap.json.answer, undefined); // Server NEVER leaks answer!
+
+    const failLogin = await req('POST', '/api/auth/login', {
+      body: {
+        portal: 'super_admin',
+        loginId: 'admin@pharmahub.in',
+        password: 'ChangeMe@123!',
+        captchaId: badCap.json.challengeId,
+        captchaAnswer: 999999,
+      },
+    });
+    assert.equal(failLogin.status, 401);
+    assert.equal(failLogin.json.code, 'CAPTCHA_FAILED');
+
+    // Correct server-side math answer succeeds
+    const cap = await solveCaptcha(baseUrl);
+    const login = await req('POST', '/api/auth/login', {
+      body: {
+        portal: 'super_admin',
+        loginId: 'admin@pharmahub.in',
+        password: 'ChangeMe@123!',
+        captchaId: cap.challengeId,
+        captchaAnswer: cap.answer,
+      },
+    });
+    assert.equal(login.status, 200);
+    assert.equal(login.json.user.role, 'super_admin');
+    adminToken = login.json.token;
+
+    // Replay of the SAME captchaId must fail
+    const replay = await req('POST', '/api/auth/login', {
+      body: {
+        portal: 'super_admin',
+        loginId: 'admin@pharmahub.in',
+        password: 'ChangeMe@123!',
+        captchaId: cap.challengeId,
+        captchaAnswer: cap.answer,
+      },
+    });
+    assert.equal(replay.status, 401);
+
+    // Zero sample/demo pharmacies present on clean boot
+    const emptyPh = await req('GET', '/api/super-admin/pharmacies', { token: adminToken });
+    assert.equal(emptyPh.status, 200);
+    assert.equal(emptyPh.json.pharmacies.length, 0);
+  });
+
+  test('Owner login rate limiting locks account for 10 min after 5 failed attempts', async () => {
+    for (let i = 1; i <= 4; i++) {
+      const attempt = await req('POST', '/api/auth/login', {
+        body: { portal: 'owner', loginId: 'ratelimit-test-owner', password: 'WrongPassword!' },
+      });
+      assert.equal(attempt.status, 401);
+    }
+    const fifth = await req('POST', '/api/auth/login', {
+      body: { portal: 'owner', loginId: 'ratelimit-test-owner', password: 'WrongPassword!' },
+    });
+    assert.equal(fifth.status, 429);
+    assert.equal(fifth.json.code, 'LOGIN_LOCKED');
+    assert.ok(fifth.json.retryAfterSeconds >= 590);
+
+    const sixth = await req('POST', '/api/auth/login', {
+      body: { portal: 'owner', loginId: 'ratelimit-test-owner', password: 'WrongPassword!' },
+    });
+    assert.equal(sixth.status, 429);
+    assert.equal(sixth.json.code, 'LOGIN_LOCKED');
+  });
+
+  test('Super Admin creates pharmacy with 24h forced password change', async () => {
+    const res = await req('POST', '/api/super-admin/pharmacies', {
+      token: adminToken,
+      body: {
+        name: 'Shree Ram Medical Store',
+        ownerName: 'Suresh Verma',
+        contactNo: '+91 9829011223',
+        city: 'Udaipur',
+        state: 'Rajasthan',
+        loginId: 'shreeram-owner',
+        password: 'TempPassword@1',
+      },
+    });
+    assert.equal(res.status, 201);
+    createdPharmacy = res.json.pharmacy;
+    assert.equal(createdPharmacy.slug, 'shree-ram-medical-store');
+    assert.equal(createdPharmacy.subdomain_status, 'PENDING');
+    assert.equal(res.json.owner.must_change_password, true);
+    assert.ok(res.json.owner.password_change_deadline);
+  });
+
+  test('Owner is blocked from adding medicine until password changed AND profile completed', async () => {
+    const login = await req('POST', '/api/auth/login', {
+      body: { loginId: 'shreeram-owner', password: 'TempPassword@1' },
+    });
+    assert.equal(login.status, 200);
+    assert.equal(login.json.gates.mustChangePassword, true);
+    ownerToken = login.json.token;
+
+    const blockedMed = await req('POST', '/api/owner/medicines', {
+      token: ownerToken,
+      body: { name: 'Ibuprofen 400mg', quantity: 50, mrp: 25 },
+    });
+    assert.equal(blockedMed.status, 403);
+    assert.equal(blockedMed.json.code, 'PASSWORD_CHANGE_REQUIRED');
+
+    // Change password
+    const changed = await req('POST', '/api/auth/change-password', {
+      token: ownerToken,
+      body: { newPassword: 'StrongOwner@2026!' },
+    });
+    assert.equal(changed.status, 200);
+    assert.equal(changed.json.user.must_change_password, false);
+
+    // Still blocked until profile completed
+    const blockedProfile = await req('POST', '/api/owner/medicines', {
+      token: ownerToken,
+      body: { name: 'Ibuprofen 400mg', quantity: 50, mrp: 25 },
+    });
+    assert.equal(blockedProfile.status, 403);
+    assert.equal(blockedProfile.json.code, 'PROFILE_INCOMPLETE');
+  });
+
+  test('Owner uploads encrypted license doc, completes profile, admin releases read-only subdomain', async () => {
+    // Subdomain release MUST fail before profile completion
+    const earlyRelease = await req('POST', `/api/super-admin/pharmacies/${createdPharmacy.id}/subdomain`, {
+      token: adminToken,
+      body: { action: 'RELEASE' },
+    });
+    assert.equal(earlyRelease.status, 400);
+
+    // Upload license image via multipart form-data
+    const imgBuf = await sharp({
+      create: { width: 80, height: 60, channels: 3, background: { r: 30, g: 64, b: 175 } },
+    }).jpeg().toBuffer();
+
+    const form = new FormData();
+    form.append('category', 'license');
+    form.append('file', new Blob([imgBuf], { type: 'image/jpeg' }), 'license.jpg');
+    const uploadRes = await fetch(`${baseUrl}/api/documents/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ownerToken}` },
+      body: form,
+    });
+    const uploadJson = await uploadRes.json();
+    assert.equal(uploadRes.status, 201);
+    createdDocId = uploadJson.document.id;
+
+    // Complete profile
+    const profRes = await req('PUT', '/api/owner/profile', {
+      token: ownerToken,
+      body: {
+        email: 'suresh@shreerammedical.in',
+        address: '14 Lake Palace Road',
+        pincode: '313001',
+        shop_registration_no: 'RJ-UDR-9012',
+        license_no: 'DL-21B-2026-8812',
+        license_doc_id: createdDocId,
+        app_notifications_enabled: true,
+        whatsapp_notifications_enabled: true,
+      },
+    });
+    assert.equal(profRes.status, 200);
+    assert.equal(profRes.json.pharmacy.profile_completed, true);
+
+    // Owner can now add medicines & bills
+    const medRes = await req('POST', '/api/owner/medicines', {
+      token: ownerToken,
+      body: { name: 'Ibuprofen 400mg', quantity: 50, mrp: 25, unit: 'Strip', category: 'Pain Relief' },
+    });
+    assert.equal(medRes.status, 201);
+
+    // Admin releases subdomain
+    const release = await req('POST', `/api/super-admin/pharmacies/${createdPharmacy.id}/subdomain`, {
+      token: adminToken,
+      body: { action: 'RELEASE' },
+    });
+    assert.equal(release.status, 200);
+    assert.equal(release.json.pharmacy.subdomain_status, 'ACTIVE');
+
+    // Public read-only catalog works
+    const pubGet = await req('GET', `/api/public/storefront/${createdPharmacy.slug}`);
+    assert.equal(pubGet.status, 200);
+    assert.equal(pubGet.json.readOnly, true);
+    assert.equal(pubGet.json.pharmacy.licenseNo, 'DL-21B-2026-8812');
+    assert.equal(pubGet.json.medicines.length, 1);
+    // Must not expose private email or docs
+    assert.equal(pubGet.json.pharmacy.email, undefined);
+    assert.equal(pubGet.json.pharmacy.license_doc_id, undefined);
+
+    // Public write MUST be strictly blocked
+    const pubPost = await req('POST', `/api/public/storefront/${createdPharmacy.slug}`, {
+      body: { name: 'Hack' },
+    });
+    assert.equal(pubPost.status, 403);
+  });
+
+  test('Owner audit logs removed & monthly compliance check', async () => {
+    const ownerLogs = await req('GET', '/api/owner/audit-logs', { token: ownerToken });
+    assert.equal(ownerLogs.status, 404);
+
+    const month = new Date().toISOString().slice(0, 7);
+    const comp = await req('GET', `/api/super-admin/compliance?month=${month}`, { token: adminToken });
+    assert.equal(comp.status, 200);
+    assert.ok(Array.isArray(comp.json.weeks));
+    assert.ok(Array.isArray(comp.json.pharmacies));
+  });
+
+  test('Dashboard totalMedicines, notification permissions, FCM send & pharmacy details', async () => {
+    const dash = await req('GET', '/api/super-admin/dashboard', { token: adminToken });
+    assert.equal(dash.status, 200);
+    assert.ok(dash.json.totalMedicines >= 1);
+    assert.ok(dash.json.totalUnitsInStock >= 1);
+
+    const perms = await req('GET', '/api/super-admin/notification-permissions', { token: adminToken });
+    assert.equal(perms.status, 200);
+    assert.ok(perms.json.summary.totalPharmacies >= 1);
+    const targetPerm = perms.json.pharmacies.find((p) => p.pharmacyId === createdPharmacy.id);
+    assert.equal(targetPerm.appNotificationsEnabled, true);
+    assert.equal(targetPerm.whatsappNotificationsEnabled, true);
+
+    const sent = await req('POST', '/api/super-admin/notifications/send', {
+      token: adminToken,
+      body: {
+        pharmacyId: createdPharmacy.id,
+        title: 'Stock Reminder',
+        message: 'Please refresh your weekly stock.',
+      },
+    });
+    assert.equal(sent.status, 201);
+    assert.equal(sent.json.notification.message, 'Please refresh your weekly stock.');
+
+    const inbox = await req('GET', '/api/owner/notifications', { token: ownerToken });
+    assert.equal(inbox.status, 200);
+    assert.ok(inbox.json.notifications.some((n) => n.title === 'Stock Reminder'));
+    assert.ok(inbox.json.unreadCount >= 1);
+
+    const ownerDash = await req('GET', '/api/owner/dashboard', { token: ownerToken });
+    assert.equal(ownerDash.status, 200);
+    assert.ok(Array.isArray(ownerDash.json.medicineDistribution));
+    assert.ok(Array.isArray(ownerDash.json.salesSeries));
+    assert.equal(ownerDash.json.salesSeries.length, 7);
+    assert.equal(ownerDash.json.stats.totalMedicines, 1);
+
+    const details = await req('GET', `/api/super-admin/pharmacies/${createdPharmacy.id}/details`, {
+      token: adminToken,
+    });
+    assert.equal(details.status, 200);
+    assert.equal(details.json.pharmacy.id, createdPharmacy.id);
+    assert.equal(details.json.medicineStats.totalMedicines, 1);
+    assert.ok(Array.isArray(details.json.weeklyHistory));
+    assert.ok(Array.isArray(details.json.recentAuditLogs));
+  });
+
+  test('Pharmacies/Audit/Compliance pagination & sorting + 7-day chat auto-delete', async () => {
+    const pharmRes = await req(
+      'GET',
+      '/api/super-admin/pharmacies?page=1&limit=20&sortBy=state&sortDir=asc',
+      { token: adminToken }
+    );
+    assert.equal(pharmRes.status, 200);
+    assert.equal(pharmRes.json.pagination.limit, 20);
+    assert.ok(Array.isArray(pharmRes.json.filters.states));
+    assert.ok(Array.isArray(pharmRes.json.filters.cities));
+
+    const auditAsc = await req(
+      'GET',
+      '/api/super-admin/audit-logs?page=1&limit=20&sort=asc',
+      { token: adminToken }
+    );
+    assert.equal(auditAsc.status, 200);
+    assert.equal(auditAsc.json.pagination.limit, 20);
+    assert.ok(auditAsc.json.logs.length >= 2);
+    assert.ok(
+      new Date(auditAsc.json.logs[0].created_at).getTime() <=
+        new Date(auditAsc.json.logs[1].created_at).getTime()
+    );
+
+    const month = new Date().toISOString().slice(0, 7);
+    const compPage = await req(
+      'GET',
+      `/api/super-admin/compliance?month=${month}&page=1&limit=50`,
+      { token: adminToken }
+    );
+    assert.equal(compPage.status, 200);
+    assert.equal(compPage.json.pagination.limit, 50);
+
+    // 7-day chat cleanup deletes old messages safely
+    const repo = require('../src/db/repository');
+    const oldSaved = await repo.saveChatMessage({
+      pharmacyId: createdPharmacy.id,
+      senderId: 'u-old',
+      senderRole: 'owner',
+      senderName: 'Old Owner',
+      message: 'This message is 10 days old',
+    });
+    oldSaved.created_at = new Date(Date.now() - 10 * 86400000).toISOString();
+    const removed = await repo.purgeOldChatMessages(7);
+    assert.ok(removed >= 1);
+  });
+
+  test('Enhanced dashboard charts, expiry, complete CSV report & doctors endpoints', async () => {
+    const dash = await req('GET', '/api/super-admin/dashboard?months=6', { token: adminToken });
+    assert.equal(dash.status, 200);
+    assert.ok(Array.isArray(dash.json.monthlyRevenueSeries));
+    assert.equal(dash.json.monthlyRevenueSeries.length, 6);
+    assert.ok(Array.isArray(dash.json.medicineDistribution));
+    assert.ok(dash.json.todayInquiries !== undefined);
+    assert.ok(dash.json.totalRevenue !== undefined);
+
+    const expiry = await req('GET', '/api/super-admin/expiry?days=60', { token: adminToken });
+    assert.equal(expiry.status, 200);
+    assert.ok(Array.isArray(expiry.json.items));
+
+    const reportJson = await req('GET', '/api/super-admin/reports/complete', { token: adminToken });
+    assert.equal(reportJson.status, 200);
+    assert.ok(Array.isArray(reportJson.json.pharmacies));
+    assert.ok(Array.isArray(reportJson.json.stateBreakdown));
+
+    const reportCsv = await req('GET', '/api/super-admin/reports/complete?format=csv', { token: adminToken });
+    assert.equal(reportCsv.status, 200);
+    assert.ok(reportCsv.text.includes('Pharmacy Name'));
+
+    const addedDoc = await req('POST', '/api/super-admin/doctors', {
+      token: adminToken,
+      body: {
+        doctorName: 'Dr. Priya Nair',
+        city: 'Jaipur',
+        phone: '+91 9829112233',
+        specialization: 'Cardiologist',
+      },
+    });
+    assert.equal(addedDoc.status, 201);
+    assert.equal(addedDoc.json.doctor.specialization, 'Cardiologist');
+
+    const docs = await req('GET', '/api/super-admin/doctors', { token: adminToken });
+    assert.equal(docs.status, 200);
+    assert.ok(docs.json.doctors.some((d) => d.doctorName === 'Dr. Priya Nair'));
+
+    // Paginated Users summary + filters
+    const usersPage = await req('GET', '/api/super-admin/users?page=1&limit=20', { token: adminToken });
+    assert.equal(usersPage.status, 200);
+    assert.ok(usersPage.json.summary.totalUsers >= 1);
+    assert.equal(usersPage.json.pagination.limit, 20);
+
+    // Audit Logs CSV + actions list
+    const auditCsv = await req('GET', '/api/super-admin/audit-logs?format=csv', { token: adminToken });
+    assert.equal(auditCsv.status, 200);
+    assert.ok(auditCsv.text.includes('TIMESTAMP') || auditCsv.text.includes('Timestamp'));
+
+    // Compliance summary + Bulk Reminder to missed pharmacies
+    const month = new Date().toISOString().slice(0, 7);
+    const comp = await req('GET', `/api/super-admin/compliance?month=${month}&page=1&limit=20`, { token: adminToken });
+    assert.equal(comp.status, 200);
+    assert.ok(comp.json.summary.complianceRate !== undefined);
+    assert.ok(comp.json.pharmacies[0].medicineCount !== undefined);
+
+    const bulk = await req('POST', '/api/super-admin/notifications/send-bulk-missed', {
+      token: adminToken,
+      body: { month },
+    });
+    assert.equal(bulk.status, 201);
+    assert.ok(typeof bulk.json.count === 'number');
+  });
+
+  test('Owner bulk import, suppliers, staff attendance/salary & permanent account delete', async () => {
+    const imported = await req('POST', '/api/owner/medicines/bulk-import', {
+      token: ownerToken,
+      body: {
+        medicines: [
+          { name: 'Cough Syrup X', manufacturer: 'Cipla', category: 'Syrup', quantity: 100, unit: 'ml', mrp: 95 },
+          { name: 'Tab Dolo 500', manufacturer: 'Micro Labs', category: 'Tablet', quantity: 200, unit: 'Tablets', mrp: 30 },
+        ],
+      },
+    });
+    assert.equal(imported.status, 201);
+    assert.equal(imported.json.importedCount, 2);
+
+    const sup = await req('POST', '/api/owner/suppliers', {
+      token: ownerToken,
+      body: { supplier_name: 'Suresh', shop_name: 'Mahaveer Pharma', phone: '+91 9988776655' },
+    });
+    assert.equal(sup.status, 201);
+
+    // Verify Redis/memory cache hit & invalidation on suppliers and medicines
+    const supList1 = await req('GET', '/api/owner/suppliers', { token: ownerToken });
+    assert.equal(supList1.status, 200);
+    const supList2 = await req('GET', '/api/owner/suppliers', { token: ownerToken });
+    assert.equal(supList2.json.cached, true);
+
+    const meds1 = await req('GET', '/api/owner/medicines', { token: ownerToken });
+    assert.equal(meds1.status, 200);
+    const meds2 = await req('GET', '/api/owner/medicines', { token: ownerToken });
+    assert.equal(meds2.json.cached, true);
+
+    const stf = await req('POST', '/api/owner/staff', {
+      token: ownerToken,
+      body: { name: 'Karan Singh', role_title: 'Helper', phone: '+91 9811220099', monthly_salary: 12000 },
+    });
+    assert.equal(stf.status, 201);
+    const staffId = stf.json.staff.id;
+
+    const att = await req('POST', '/api/owner/staff/attendance', {
+      token: ownerToken,
+      body: { staff_id: staffId, status: 'PRESENT' },
+    });
+    assert.equal(att.status, 200);
+    assert.equal(att.json.attendance.status, 'PRESENT');
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const monthStartStr = `${todayStr.slice(0, 7)}-01`;
+    const attSummary = await req(
+      'GET',
+      `/api/owner/staff/attendance/summary?from=${monthStartStr}&to=${todayStr}`,
+      { token: ownerToken }
+    );
+    assert.equal(attSummary.status, 200);
+    assert.ok(Array.isArray(attSummary.json.summary));
+    const targetStaffSummary = attSummary.json.summary.find((s) => s.staff_id === staffId);
+    assert.ok(targetStaffSummary);
+    assert.ok(targetStaffSummary.presentCount >= 1);
+    assert.equal(targetStaffSummary.attendancePercent, 100);
+    assert.ok(Array.isArray(targetStaffSummary.records));
+
+    const inqRes = await req('POST', '/api/public/inquiries', {
+      body: {
+        pharmacy_name: 'Kisan Medical Hall',
+        owner_name: 'Ramesh Patel',
+        contact_no: '+91 9829001122',
+        city: 'Kota',
+        state: 'Rajasthan',
+        plan_name: 'Growth',
+        billing_cycle: '3 Months',
+        plan_price: '₹549/3 mo',
+        message: 'Want Growth quarterly plan.',
+      },
+    });
+    assert.equal(inqRes.status, 201);
+    assert.ok(inqRes.json.inquiryId);
+
+    const adminInqs = await req('GET', '/api/super-admin/inquiries', { token: adminToken });
+    assert.equal(adminInqs.status, 200);
+    const savedInq = adminInqs.json.inquiries.find((i) => i.pharmacy_name === 'Kisan Medical Hall');
+    assert.ok(savedInq);
+    assert.equal(savedInq.plan_name, 'Growth');
+    assert.equal(savedInq.billing_cycle, '3 Months');
+    assert.equal(savedInq.plan_price, '₹549/3 mo');
+
+    const sal = await req('POST', '/api/owner/staff/salaries', {
+      token: ownerToken,
+      body: {
+        staff_id: staffId,
+        salary_month: new Date().toISOString().slice(0, 7),
+        amount: 12000,
+        status: 'PAID',
+        payment_mode: 'UPI',
+      },
+    });
+    assert.equal(sal.status, 201);
+    assert.equal(sal.json.salary.status, 'PAID');
+
+    // Daily Sales Register + 10:00 PM IST Auto-Stock Sync
+    const { msUntilNext10PmIst } = require('../src/services/dailySalesSyncService');
+    const delayMs = msUntilNext10PmIst();
+    assert.ok(delayMs > 0 && delayMs <= 24 * 60 * 60 * 1000);
+
+    const stockMed = await req('POST', '/api/owner/medicines', {
+      token: ownerToken,
+      body: { name: 'Dolo 650 Register Test', category: 'Tablet', quantity: 500, unit: 'Strips', mrp: 20, selling_price: 20 },
+    });
+    assert.equal(stockMed.status, 201);
+    const medId = stockMed.json.medicine.id;
+
+    // Enter sold = 4 today (stays PENDING until 10 PM sync, total = 4 * 20 = 80)
+    const sale1 = await req('POST', '/api/owner/daily-sales', {
+      token: ownerToken,
+      body: { medicine_id: medId, sold_qty: 4 },
+    });
+    assert.equal(sale1.status, 201);
+    assert.equal(sale1.json.entry.sync_status, 'PENDING');
+    assert.equal(sale1.json.entry.stock_before, 500);
+    assert.equal(sale1.json.entry.stock_after_preview, 496);
+    assert.equal(sale1.json.entry.unit_price_snapshot, 20);
+    assert.equal(sale1.json.entry.total_price, 80);
+    const entryId = sale1.json.entry.id;
+
+    // Main stock stays 500 before sync; live available_qty is 496
+    const medsCheck = await req('GET', '/api/owner/daily-sales/medicines', { token: ownerToken });
+    const targetMed = medsCheck.json.medicines.find((m) => m.id === medId);
+    assert.equal(targetMed.stock_qty, 500);
+    assert.equal(targetMed.pending_sold_qty, 4);
+    assert.equal(targetMed.available_qty, 496);
+
+    // Oversell blocked
+    const oversell = await req('POST', '/api/owner/daily-sales', {
+      token: ownerToken,
+      body: { medicine_id: medId, sold_qty: 497 },
+    });
+    assert.equal(oversell.status, 400);
+
+    // Edit pending entry 4 -> 5 (total = 5 * 20 = 100)
+    const edited = await req('PUT', `/api/owner/daily-sales/${entryId}`, {
+      token: ownerToken,
+      body: { sold_qty: 5 },
+    });
+    assert.equal(edited.status, 200);
+    assert.equal(edited.json.entry.sold_qty, 5);
+    assert.equal(edited.json.entry.stock_after_preview, 495);
+    assert.equal(edited.json.entry.total_price, 100);
+
+    // Register response includes pharmacy details for receipt printing
+    const registerView = await req('GET', `/api/owner/daily-sales?date=${edited.json.entry.entry_date}`, {
+      token: ownerToken,
+    });
+    assert.equal(registerView.status, 200);
+    assert.ok(registerView.json.pharmacy.name);
+    assert.ok(registerView.json.pharmacy.license_no);
+    assert.equal(registerView.json.summary.totalAmount, 100);
+
+    // Export CSV
+    const csv = await req('GET', `/api/owner/daily-sales/export?date=${edited.json.entry.entry_date}`, {
+      token: ownerToken,
+    });
+    assert.equal(csv.status, 200);
+    assert.ok(csv.text.includes('Dolo 650 Register Test'));
+    assert.ok(csv.text.includes('Total Amount'));
+
+    // Sync now (same transactional routine used by 10:00 PM IST cron)
+    const synced = await req('POST', '/api/owner/daily-sales/sync-now', {
+      token: ownerToken,
+      body: {},
+    });
+    assert.equal(synced.status, 200);
+    assert.equal(synced.json.entriesSynced, 1);
+    assert.equal(synced.json.unitsDeducted, 5);
+
+    // Main medicine quantity is now 495!
+    const medsAfter = await req('GET', '/api/owner/daily-sales/medicines', { token: ownerToken });
+    const targetAfter = medsAfter.json.medicines.find((m) => m.id === medId);
+    assert.equal(targetAfter.stock_qty, 495);
+    assert.equal(targetAfter.pending_sold_qty, 0);
+    assert.equal(targetAfter.available_qty, 495);
+
+    // Synced entries are locked from edit/delete
+    const editLocked = await req('PUT', `/api/owner/daily-sales/${entryId}`, {
+      token: ownerToken,
+      body: { sold_qty: 2 },
+    });
+    assert.equal(editLocked.status, 400);
+
+    const delLocked = await req('DELETE', `/api/owner/daily-sales/${entryId}`, { token: ownerToken });
+    assert.equal(delLocked.status, 400);
+
+    // Multi-medicine single bill (3 different medicines in ONE grouped bill)
+    const med2 = await req('POST', '/api/owner/medicines', {
+      token: ownerToken,
+      body: { name: 'Pan-D Multi Test', category: 'Capsule', quantity: 100, unit: 'Strips', mrp: 50, selling_price: 50 },
+    });
+    const med2Id = med2.json.medicine.id;
+    const med3 = await req('POST', '/api/owner/medicines', {
+      token: ownerToken,
+      body: { name: 'Cough Syrup Multi Test', category: 'Syrup', quantity: 40, unit: 'Bottles', mrp: 80, selling_price: 80 },
+    });
+    const med3Id = med3.json.medicine.id;
+
+    // Duplicate medicine oversell inside same bill must fail
+    const dupOversell = await req('POST', '/api/owner/daily-sales/bill', {
+      token: ownerToken,
+      body: {
+        items: [
+          { medicine_id: med3Id, sold_qty: 25 },
+          { medicine_id: med3Id, sold_qty: 20 },
+        ],
+      },
+    });
+    assert.equal(dupOversell.status, 400);
+
+    // Valid 3-item bill: (5*20) + (2*50) + (1*80) = 100 + 100 + 80 = 280
+    const multiBillRes = await req('POST', '/api/owner/daily-sales/bill', {
+      token: ownerToken,
+      body: {
+        customer_name: 'Rohan Sharma',
+        items: [
+          { medicine_id: medId, sold_qty: 5 },
+          { medicine_id: med2Id, sold_qty: 2 },
+          { medicine_id: med3Id, sold_qty: 1 },
+        ],
+      },
+    });
+    assert.equal(multiBillRes.status, 201);
+    const multiBill = multiBillRes.json.bill;
+    assert.equal(multiBill.item_count, 3);
+    assert.equal(multiBill.total_qty, 8);
+    assert.equal(multiBill.total_amount, 280);
+    assert.equal(multiBill.customer_name, 'Rohan Sharma');
+    assert.ok(multiBill.bill_no.startsWith('PH-'));
+
+    // GET daily-sales returns grouped `bills` containing this 3-item bill
+    const listAfterMulti = await req('GET', `/api/owner/daily-sales?date=${multiBill.entry_date}`, {
+      token: ownerToken,
+    });
+    const foundBill = listAfterMulti.json.bills.find((b) => b.bill_group_id === multiBill.bill_group_id);
+    assert.ok(foundBill);
+    assert.equal(foundBill.items.length, 3);
+    assert.equal(foundBill.total_amount, 280);
+
+    // Undo entire pending multi-item bill restores live stock
+    const undoRes = await req('DELETE', `/api/owner/daily-sales/bill/${multiBill.bill_group_id}`, {
+      token: ownerToken,
+    });
+    assert.equal(undoRes.status, 200);
+    assert.equal(undoRes.json.removedCount, 3);
+
+    const availRestored = await req('GET', '/api/owner/daily-sales/medicines', { token: ownerToken });
+    assert.equal(availRestored.json.medicines.find((m) => m.id === med2Id).available_qty, 100);
+
+    // Permanent delete disables owner access completely
+    const del = await req('POST', '/api/owner/account/delete-request', {
+      token: ownerToken,
+      body: { reason: 'Testing permanent deletion' },
+    });
+    assert.equal(del.status, 200);
+
+    const blockedAfterDelete = await req('GET', '/api/owner/dashboard', { token: ownerToken });
+    assert.equal(blockedAfterDelete.status, 401);
+  });
+});

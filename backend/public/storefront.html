@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PharmaHub — Verified Public Pharmacy Catalog</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Inter', system-ui, sans-serif; }
+    .skeleton {
+      background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.3s ease-in-out infinite;
+    }
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex flex-col">
+  <!-- Strict Read-Only Top Banner -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-20">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold text-lg shadow-sm">P</div>
+        <div>
+          <h1 id="pharma-name" class="text-lg sm:text-xl font-bold text-slate-900 leading-tight">
+            <span class="inline-block h-5 w-44 rounded skeleton align-middle"></span>
+          </h1>
+          <p id="pharma-location" class="text-xs sm:text-sm text-slate-500">
+            <span class="inline-block h-3.5 w-32 rounded skeleton align-middle mt-1"></span>
+          </p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 px-3 py-1 text-xs font-semibold">
+          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          Verified Read-Only Catalog
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 flex-1">
+    <!-- Error State -->
+    <div id="error-box" class="hidden rounded-2xl bg-white border border-rose-200 p-8 text-center shadow-sm">
+      <div class="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-3 text-xl font-bold">!</div>
+      <h2 class="text-lg font-semibold text-slate-900">Pharmacy Catalog Unavailable</h2>
+      <p id="error-message" class="text-sm text-slate-600 mt-1">This subdomain has not been released yet or is currently suspended.</p>
+    </div>
+
+    <!-- Pharmacy Registration & License Card -->
+    <section id="info-section" class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm mb-6">
+      <div id="info-skeleton" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="h-14 rounded-xl skeleton"></div>
+        <div class="h-14 rounded-xl skeleton"></div>
+        <div class="h-14 rounded-xl skeleton"></div>
+        <div class="h-14 rounded-xl skeleton"></div>
+      </div>
+      <div id="info-content" class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="rounded-xl bg-slate-50 border border-slate-100 p-3.5">
+          <p class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">Shop Registration No.</p>
+          <p id="info-reg" class="text-sm font-semibold text-slate-900 mt-1 break-all">—</p>
+        </div>
+        <div class="rounded-xl bg-slate-50 border border-slate-100 p-3.5">
+          <p class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">Drug License No.</p>
+          <p id="info-license" class="text-sm font-semibold text-slate-900 mt-1 break-all">—</p>
+        </div>
+        <div class="rounded-xl bg-slate-50 border border-slate-100 p-3.5">
+          <p class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">Contact &amp; Owner</p>
+          <p id="info-contact" class="text-sm font-semibold text-slate-900 mt-1">—</p>
+        </div>
+        <div class="rounded-xl bg-emerald-50 border border-emerald-100 p-3.5">
+          <p class="text-[11px] uppercase tracking-wider text-emerald-700 font-semibold">Last Record Updated</p>
+          <p id="info-updated" class="text-sm font-semibold text-emerald-900 mt-1">—</p>
+        </div>
+      </div>
+      <div id="info-address-row" class="hidden mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+        <span id="info-address"></span>
+        <span class="text-slate-400">Strictly read-only — editing is disabled on public subdomains.</span>
+      </div>
+    </section>
+
+    <!-- Search & Stats -->
+    <section id="catalog-section">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+        <div class="relative flex-1 max-w-md">
+          <input
+            id="search-input"
+            type="search"
+            placeholder="Search medicine name, brand, generic or category..."
+            class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 shadow-sm"
+          />
+        </div>
+        <div id="stats-pills" class="flex items-center gap-2 text-xs font-medium text-slate-600">
+          <span class="px-3 py-1.5 rounded-lg bg-white border border-slate-200">Total: <strong id="stat-total">—</strong></span>
+          <span class="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700">In Stock: <strong id="stat-instock">—</strong></span>
+        </div>
+      </div>
+
+      <!-- Skeleton Table Loading -->
+      <div id="table-skeleton" class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm p-4 space-y-3">
+        <div class="h-10 rounded-lg skeleton"></div>
+        <div class="h-10 rounded-lg skeleton"></div>
+        <div class="h-10 rounded-lg skeleton"></div>
+        <div class="h-10 rounded-lg skeleton"></div>
+        <div class="h-10 rounded-lg skeleton"></div>
+      </div>
+
+      <!-- Responsive Medicine Table -->
+      <div id="table-wrap" class="hidden bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+        <div class="overflow-x-auto">
+          <table class="min-w-full divide-y divide-slate-200 text-sm">
+            <thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+              <tr>
+                <th class="px-4 py-3.5">Medicine</th>
+                <th class="px-4 py-3.5 hidden md:table-cell">Brand / Generic</th>
+                <th class="px-4 py-3.5 hidden sm:table-cell">Category</th>
+                <th class="px-4 py-3.5">Available Qty</th>
+                <th class="px-4 py-3.5 hidden sm:table-cell">MRP</th>
+                <th class="px-4 py-3.5 hidden lg:table-cell">Expiry</th>
+                <th class="px-4 py-3.5">Last Updated</th>
+              </tr>
+            </thead>
+            <tbody id="med-tbody" class="divide-y divide-slate-100 bg-white"></tbody>
+          </table>
+        </div>
+        <div id="empty-state" class="hidden p-8 text-center text-sm text-slate-500">
+          No medicines matched your search.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="bg-white border-t border-slate-200 py-5 mt-8">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+      <span>Powered by <strong>PharmaHub</strong> • Verified Read-Only Public Record</span>
+      <div class="flex items-center gap-4">
+        <a href="/privacy-policy" class="hover:text-emerald-600 transition-colors">Privacy Policy</a>
+        <a href="/terms-of-use" class="hover:text-emerald-600 transition-colors">Terms of Use</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const pathMatch = window.location.pathname.match(/^\/p\/([^/]+)/);
+      const slug = pathMatch ? decodeURIComponent(pathMatch[1]) : '';
+      const endpointBase = slug
+        ? `/api/public/storefront/${encodeURIComponent(slug)}`
+        : '/api/public/storefront';
+
+      const els = {
+        name: document.getElementById('pharma-name'),
+        location: document.getElementById('pharma-location'),
+        infoSkeleton: document.getElementById('info-skeleton'),
+        infoContent: document.getElementById('info-content'),
+        infoAddrRow: document.getElementById('info-address-row'),
+        infoAddr: document.getElementById('info-address'),
+        infoReg: document.getElementById('info-reg'),
+        infoLicense: document.getElementById('info-license'),
+        infoContact: document.getElementById('info-contact'),
+        infoUpdated: document.getElementById('info-updated'),
+        statTotal: document.getElementById('stat-total'),
+        statInStock: document.getElementById('stat-instock'),
+        tableSkeleton: document.getElementById('table-skeleton'),
+        tableWrap: document.getElementById('table-wrap'),
+        tbody: document.getElementById('med-tbody'),
+        emptyState: document.getElementById('empty-state'),
+        errorBox: document.getElementById('error-box'),
+        errorMsg: document.getElementById('error-message'),
+        infoSection: document.getElementById('info-section'),
+        catalogSection: document.getElementById('catalog-section'),
+        search: document.getElementById('search-input'),
+      };
+
+      function fmtDate(val) {
+        if (!val) return '—';
+        const d = new Date(val);
+        if (Number.isNaN(d.getTime())) return String(val);
+        return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+      }
+
+      function renderRows(medicines) {
+        els.tbody.textContent = '';
+        if (!medicines.length) {
+          els.emptyState.classList.remove('hidden');
+          return;
+        }
+        els.emptyState.classList.add('hidden');
+        for (const m of medicines) {
+          const tr = document.createElement('tr');
+          tr.className = 'hover:bg-slate-50 transition-colors';
+
+          const tdName = document.createElement('td');
+          tdName.className = 'px-4 py-3.5 font-medium text-slate-900';
+          tdName.textContent = m.name || '—';
+          if (m.prescription_required) {
+            const rx = document.createElement('span');
+            rx.className = 'ml-2 inline-block px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-100 text-amber-800';
+            rx.textContent = 'Rx';
+            tdName.appendChild(rx);
+          }
+
+          const tdBrand = document.createElement('td');
+          tdBrand.className = 'px-4 py-3.5 hidden md:table-cell text-slate-600';
+          tdBrand.textContent = [m.brand_name, m.generic_name].filter(Boolean).join(' • ') || '—';
+
+          const tdCat = document.createElement('td');
+          tdCat.className = 'px-4 py-3.5 hidden sm:table-cell text-slate-600';
+          tdCat.textContent = m.category || 'General';
+
+          const tdQty = document.createElement('td');
+          tdQty.className = 'px-4 py-3.5';
+          const badge = document.createElement('span');
+          const inStock = Number(m.quantity) > 0;
+          badge.className = inStock
+            ? 'inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200'
+            : 'inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200';
+          badge.textContent = inStock ? `${m.quantity} ${m.unit || ''}`.trim() : 'Out of Stock';
+          tdQty.appendChild(badge);
+
+          const tdMrp = document.createElement('td');
+          tdMrp.className = 'px-4 py-3.5 hidden sm:table-cell text-slate-700 font-medium';
+          tdMrp.textContent = m.mrp ? `₹${Number(m.mrp).toFixed(2)}` : '—';
+
+          const tdExp = document.createElement('td');
+          tdExp.className = 'px-4 py-3.5 hidden lg:table-cell text-slate-600';
+          tdExp.textContent = fmtDate(m.expiry_date);
+
+          const tdUpd = document.createElement('td');
+          tdUpd.className = 'px-4 py-3.5 text-xs text-slate-500';
+          tdUpd.textContent = fmtDate(m.updated_at);
+
+          tr.append(tdName, tdBrand, tdCat, tdQty, tdMrp, tdExp, tdUpd);
+          els.tbody.appendChild(tr);
+        }
+      }
+
+      let allMedicines = [];
+      async function loadStorefront(query = '') {
+        try {
+          const url = query ? `${endpointBase}?search=${encodeURIComponent(query)}` : endpointBase;
+          const res = await fetch(url, { method: 'GET' });
+          const data = await res.json();
+          if (!res.ok) {
+            throw new Error(data.error || 'Subdomain not available.');
+          }
+
+          document.title = `${data.pharmacy.name} — Verified Medicine Catalog | PharmaHub`;
+          els.name.textContent = data.pharmacy.name;
+          els.location.textContent = `${data.pharmacy.city}, ${data.pharmacy.state}`;
+          els.infoReg.textContent = data.pharmacy.shopRegistrationNo || 'Verified';
+          els.infoLicense.textContent = data.pharmacy.licenseNo || 'Verified';
+          els.infoContact.textContent = `${data.pharmacy.ownerName} • ${data.pharmacy.contactNo}`;
+          els.infoUpdated.textContent = fmtDate(data.pharmacy.lastUpdatedAt);
+          if (data.pharmacy.address) {
+            els.infoAddr.textContent = `Address: ${data.pharmacy.address}${data.pharmacy.pincode ? ' - ' + data.pharmacy.pincode : ''}`;
+            els.infoAddrRow.classList.remove('hidden');
+          }
+
+          els.statTotal.textContent = String(data.summary.totalMedicines);
+          els.statInStock.textContent = String(data.summary.inStockCount);
+
+          allMedicines = data.medicines || [];
+          renderRows(allMedicines);
+
+          els.infoSkeleton.classList.add('hidden');
+          els.infoContent.classList.remove('hidden');
+          els.tableSkeleton.classList.add('hidden');
+          els.tableWrap.classList.remove('hidden');
+        } catch (err) {
+          els.name.textContent = 'PharmaHub';
+          els.location.textContent = 'Public Directory';
+          els.infoSection.classList.add('hidden');
+          els.catalogSection.classList.add('hidden');
+          els.errorMsg.textContent = err.message;
+          els.errorBox.classList.remove('hidden');
+        }
+      }
+
+      let timer;
+      els.search.addEventListener('input', (e) => {
+        const q = e.target.value.trim().toLowerCase();
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (!q) {
+            renderRows(allMedicines);
+            return;
+          }
+          const filtered = allMedicines.filter((m) =>
+            [m.name, m.brand_name, m.generic_name, m.category]
+              .filter(Boolean)
+              .some((v) => String(v).toLowerCase().includes(q))
+          );
+          renderRows(filtered);
+        }, 120);
+      });
+
+      loadStorefront();
+    })();
+  </script>
+</body>
+</html>

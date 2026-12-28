@@ -1,0 +1,93 @@
+rules_version = '2';
+
+// =============================================================================
+// PharmaHub SaaS — Cloud Firestore Security Rules (Zero-Trust Encrypted Vault)
+// =============================================================================
+//
+// Firestore Edition: Standard (Database ID: `(default)`)
+//
+// Architecture Overview:
+//   Cloud Firestore is used EXCLUSIVELY as a server-side encrypted binary vault
+//   accessed solely by the authenticated Node.js/Express backend via the
+//   Firebase Admin SDK (which authenticates using IAM service-account
+//   credentials and bypasses client Security Rules).
+//
+//   - All encryption/decryption (AES-256-GCM + HKDF-SHA256) and key management
+//     (`DOC_ENCRYPTION_KEY`) reside strictly on the backend server.
+//   - All relational and application data (users, pharmacies, medicines,
+//     billing, audit logs, chat, subscriptions, inquiries) lives in Neon
+//     PostgreSQL — NOT in Firestore.
+//   - ZERO direct client access (Web, Android, iOS, or REST with user ID
+//     tokens) is permitted anywhere in this Firestore database.
+//
+// Security Model:
+//   Every explicit collection rule, subcollection rule, and the global
+//   catch-all rule unconditionally deny all client reads and writes
+//   (`allow read, write: if false;`), covering `get`, `list`, `create`,
+//   `update`, and `delete` operations — even for authenticated users or users
+//   carrying custom claims (e.g., `admin`).
+//
+//   Note on Validators:
+//   Because no client `create` or `update` operations are permitted, client-side
+//   domain validator functions (e.g., `isValidX()`) are intentionally omitted
+//   to avoid dead code. Server-side payloads are validated in the backend via
+//   Zod schemas prior to encryption and storage. If any direct client access is
+//   ever introduced in the future, it MUST be accompanied by authentication,
+//   RBAC/ownership checks, strict schema validators called on BOTH `create` and
+//   `update`, field size/type bounds, and immutable field protection.
+//
+// =============================================================================
+// Assumed Data Model (Server-Only — Managed via Firebase Admin SDK)
+// =============================================================================
+//
+// Collection: encrypted_documents
+// Document ID: {docId}
+// Description: Encrypted metadata envelopes for pharmacy license & shop
+//              verification documents. Fields are validated and encrypted
+//              server-side before write; no client access is allowed.
+//
+// Subcollection: encrypted_documents/{docId}/chunks
+// Document ID: {chunkIndex}
+// Description: AES-256-GCM ciphertext chunks of compressed `.webp` document
+//              files (default chunk size configured via `DOC_CHUNK_SIZE_BYTES`).
+//              No client access is allowed.
+//
+// Collection: encrypted_document_access_logs
+// Document ID: {logId}
+// Description: Optional server-only access trace / audit records for encrypted
+//              vault operations. No client access is allowed.
+//
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -------------------------------------------------------------------------
+    // Encrypted document metadata envelopes (server-only via Admin SDK)
+    // -------------------------------------------------------------------------
+    match /encrypted_documents/{docId} {
+      allow read, write: if false;
+
+      // -----------------------------------------------------------------------
+      // AES-256-GCM ciphertext chunks of .webp files (server-only via Admin SDK)
+      // -----------------------------------------------------------------------
+      match /chunks/{chunkIndex} {
+        allow read, write: if false;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Optional server-only vault access trace logs (server-only via Admin SDK)
+    // -------------------------------------------------------------------------
+    match /encrypted_document_access_logs/{logId} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Default catch-all deny for every other collection, subcollection, or path
+    // -------------------------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

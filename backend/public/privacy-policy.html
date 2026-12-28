@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — PharmaHub</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <main class="max-w-3xl mx-auto px-4 sm:px-6 py-10">
+    <div class="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 sm:p-10 space-y-6">
+      <div class="border-b border-slate-200 pb-4">
+        <span class="text-xs font-semibold uppercase tracking-wider text-emerald-600">PharmaHub Legal</span>
+        <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Privacy Policy</h1>
+        <p class="text-xs text-slate-500 mt-1">Effective Date: December 28, 2026</p>
+      </div>
+      <section class="space-y-2 text-sm leading-relaxed">
+        <h2 class="text-base font-semibold text-slate-900">1. Data We Collect</h2>
+        <p>PharmaHub stores pharmacy registration information, drug license numbers, contact details, medicine inventory records, daily billing records, weekly update compliance logs, and support chat messages.</p>
+      </section>
+      <section class="space-y-2 text-sm leading-relaxed">
+        <h2 class="text-base font-semibold text-slate-900">2. Encrypted Document Vault (.webp + AES-256-GCM)</h2>
+        <p>All uploaded license and verification documents are automatically stripped of EXIF metadata, converted to compressed <code>.webp</code> format, and encrypted with AES-256-GCM using per-pharmacy HKDF-SHA256 derived keys before storage as opaque chunks in Cloud Firestore. Raw images are never stored on disk or exposed directly.</p>
+      </section>
+      <section class="space-y-2 text-sm leading-relaxed">
+        <h2 class="text-base font-semibold text-slate-900">3. Public Subdomain Read-Only Transparency</h2>
+        <p>Once approved by the Platform Super Admin, a pharmacy's public subdomain (<code>&lt;pharmacy-slug&gt;.pharmahub.in</code>) exposes only shop registration details, drug license number, medicine availability, quantities, and last update timestamps in strict read-only mode. Private documents, owner credentials, internal audit logs, and billing records are never exposed publicly.</p>
+      </section>
+      <section class="space-y-2 text-sm leading-relaxed">
+        <h2 class="text-base font-semibold text-slate-900">4. Notification Preferences</h2>
+        <p>Pharmacy owners may toggle in-app and WhatsApp notifications at any time from their Pharmacy Profile settings.</p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

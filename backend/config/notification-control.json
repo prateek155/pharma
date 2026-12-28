@@ -1,0 +1,42 @@
+{
+  "version": "1.0.0",
+  "updatedAt": "2026-12-28T00:04:00.755Z",
+  "updatedBy": "Platform Owner",
+  "channels": {
+    "inApp": {
+      "enabled": true,
+      "weeklyReminderEnabled": true,
+      "expiryAlertEnabled": true,
+      "lowStockAlertEnabled": true,
+      "subscriptionAlertEnabled": true
+    },
+    "whatsapp": {
+      "enabled": false,
+      "provider": "meta_cloud_api",
+      "dailyLimitPerPharmacy": 5,
+      "weeklyReminderTemplate": "pharmahub_weekly_update_reminder",
+      "expiryAlertTemplate": "pharmahub_expiry_alert",
+      "subdomainReleasedTemplate": "pharmahub_subdomain_live"
+    },
+    "email": {
+      "enabled": true,
+      "fromAddress": "no-reply@pharmahub.in",
+      "sendCredentialsOnCreate": true,
+      "sendSubdomainReleaseNotice": true
+    }
+  },
+  "schedules": {
+    "weeklyUpdateReminderDay": "SATURDAY",
+    "weeklyUpdateReminderHour": 18,
+    "monthlyComplianceAuditDay": 1,
+    "passwordResetWarningHoursBeforeDeadline": 4,
+    "expiryWarningDays": 30,
+    "lowStockThresholdDefault": 10
+  },
+  "messages": {
+    "weeklyReminder": "Reminder: Please update your weekly medicine stock records on PharmaHub to stay compliant for this month's audit.",
+    "passwordChangeReminder": "Security Alert: Please update your temporary password before the 24-hour deadline expires.",
+    "profileIncompleteReminder": "Action Required: Complete your pharmacy profile and upload your license document to unlock full access and your public subdomain.",
+    "subdomainReleased": "Congratulations! Your public read-only medicine catalog is now live."
+  }
+}
