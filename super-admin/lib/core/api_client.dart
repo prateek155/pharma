@@ -3,10 +3,12 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 class ApiConfig {
-  static const String baseUrl = String.fromEnvironment(
+  static const String _rawBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
     defaultValue: 'http://localhost:4000',
   );
+  static String get baseUrl =>
+      _rawBaseUrl.replaceAll(RegExp(r'/+$'), '');
 }
 
 class ApiException implements Exception {

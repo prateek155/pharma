@@ -28,7 +28,7 @@ const env = {
     'http://localhost:5000',
     'http://localhost:5001',
     'http://localhost:8080',
-  ]),
+  ]).map((origin) => origin.replace(/\/+$/, '')),
   databaseUrl: process.env.DATABASE_URL || '',
   useMockStore:
     !isProduction && parseBoolean(process.env.USE_MOCK_STORE, false),

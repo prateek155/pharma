@@ -1,5 +1,5 @@
 const { cacheDel } = require('../config/redis');
-const { sendFcmPush } = require('../config/firebase');
+const { sendFcmNotification } = require('./fcmService');
 const repo = require('../db/repository');
 
 /**
@@ -54,9 +54,9 @@ async function executeDailySalesSync({
         ph.entriesSynced === 1 ? 'y' : 'ies'
       } (${ph.unitsDeducted} units) have been deducted from your medicine stock.`;
 
-      let fcmResult = { status: 'stored_in_app', messageId: null };
+      let fcmResult = { sent: false, channel: 'in_app_realtime', messageId: null };
       if (ownerUser?.fcm_token) {
-        fcmResult = await sendFcmPush({
+        fcmResult = await sendFcmNotification({
           token: ownerUser.fcm_token,
           title,
           body: message,
@@ -71,7 +71,7 @@ async function executeDailySalesSync({
         senderName: 'PharmaHub Auto-Sync',
         title,
         message,
-        fcmStatus: fcmResult.status,
+        fcmStatus: fcmResult.sent ? 'sent' : 'stored_in_app',
         fcmMessageId: fcmResult.messageId || null,
       });
 

@@ -63,9 +63,12 @@ class _LoginScreenState extends State<LoginScreen> {
           _captchaQuestion = res['question']?.toString();
         });
       }
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
-        setState(() => _captchaQuestion = 'Retry');
+        setState(() {
+          _captchaQuestion = 'Retry';
+          _error = 'Cannot load security question from ${ApiConfig.baseUrl}: $e';
+        });
       }
     } finally {
       if (mounted) setState(() => _loadingCaptcha = false);
