@@ -55,9 +55,11 @@ class _SubscriptionsViewState extends State<SubscriptionsView> {
     final refCtrl = TextEditingController();
     String status = 'PAID';
     String mode = 'UPI';
+    bool saving = false;
 
     final ok = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
           title: const Text('Add Monthly Subscription Record'),
@@ -132,23 +134,41 @@ class _SubscriptionsViewState extends State<SubscriptionsView> {
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
+                onPressed: saving ? null : () => Navigator.pop(ctx, false),
                 child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () async {
-                await AdminApiClient.instance
-                    .post('/api/super-admin/subscriptions', {
-                  'pharmacy_id': selectedPharmaId,
-                  'plan_name': planCtrl.text.trim(),
-                  'billing_month': monthCtrl.text.trim(),
-                  'amount': double.tryParse(amountCtrl.text.trim()) ?? 0,
-                  'status': status,
-                  'payment_mode': mode,
-                  'reference_no': refCtrl.text.trim(),
-                });
-                if (ctx.mounted) Navigator.pop(ctx, true);
-              },
-              child: const Text('Save Record'),
+            ElevatedButton.icon(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setLocal(() => saving = true);
+                      try {
+                        await AdminApiClient.instance
+                            .post('/api/super-admin/subscriptions', {
+                          'pharmacy_id': selectedPharmaId,
+                          'plan_name': planCtrl.text.trim(),
+                          'billing_month': monthCtrl.text.trim(),
+                          'amount': double.tryParse(amountCtrl.text.trim()) ?? 0,
+                          'status': status,
+                          'payment_mode': mode,
+                          'reference_no': refCtrl.text.trim(),
+                        });
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setLocal(() => saving = false);
+                          TwToast.error(ctx, e.toString());
+                        }
+                      }
+                    },
+              icon: saving
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.save_rounded, size: 17),
+              label: Text(saving ? 'Saving...' : 'Save Record'),
             ),
           ],
         ),
@@ -277,10 +297,13 @@ class _InquiriesViewState extends State<InquiriesView> {
     final loginCtrl = TextEditingController(text: '$slugHint-owner');
     final passCtrl = TextEditingController(text: 'Temp@123!');
     final formKey = GlobalKey<FormState>();
+    bool converting = false;
 
     final converted = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
         title: const Text('Convert Inquiry to Pharmacy'),
         content: SizedBox(
           width: 460,
@@ -311,33 +334,46 @@ class _InquiriesViewState extends State<InquiriesView> {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () async {
-              try {
-                await AdminApiClient.instance.post('/api/super-admin/pharmacies', {
-                  'name': nameCtrl.text.trim(),
-                  'ownerName': ownerCtrl.text.trim(),
-                  'contactNo': phoneCtrl.text.trim(),
-                  'city': cityCtrl.text.trim(),
-                  'state': stateCtrl.text.trim(),
-                  'loginId': loginCtrl.text.trim(),
-                  'password': passCtrl.text,
-                });
-                await AdminApiClient.instance.patch(
-                  '/api/super-admin/inquiries/${inq['id']}',
-                  {'status': 'CONVERTED'},
-                );
-                if (ctx.mounted) Navigator.pop(ctx, true);
-              } catch (e) {
-                if (ctx.mounted) {
-                  TwToast.error(ctx, e.toString());
-                }
-              }
-            },
-            child: const Text('Create & Mark Converted'),
+          TextButton(onPressed: converting ? null : () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton.icon(
+            onPressed: converting
+                ? null
+                : () async {
+                    setLocal(() => converting = true);
+                    try {
+                      await AdminApiClient.instance.post('/api/super-admin/pharmacies', {
+                        'name': nameCtrl.text.trim(),
+                        'ownerName': ownerCtrl.text.trim(),
+                        'contactNo': phoneCtrl.text.trim(),
+                        'city': cityCtrl.text.trim(),
+                        'state': stateCtrl.text.trim(),
+                        'loginId': loginCtrl.text.trim(),
+                        'password': passCtrl.text,
+                      });
+                      await AdminApiClient.instance.patch(
+                        '/api/super-admin/inquiries/${inq['id']}',
+                        {'status': 'CONVERTED'},
+                      );
+                      if (ctx.mounted) Navigator.pop(ctx, true);
+                    } catch (e) {
+                      if (ctx.mounted) {
+                        setLocal(() => converting = false);
+                        TwToast.error(ctx, e.toString());
+                      }
+                    }
+                  },
+            icon: converting
+                ? const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white),
+                  )
+                : const Icon(Icons.check_circle_outline_rounded, size: 17),
+            label: Text(converting ? 'Creating...' : 'Create & Mark Converted'),
           ),
         ],
+      ),
       ),
     );
 

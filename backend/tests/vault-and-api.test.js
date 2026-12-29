@@ -33,17 +33,6 @@ async function req(method, path, { token, body } = {}) {
   return { status: res.status, json, text, headers: res.headers };
 }
 
-async function solveCaptcha(baseUrl) {
-  const res = await fetch(`${baseUrl}/api/auth/admin-captcha`);
-  const data = await res.json();
-  const match = /^(\d+)\s*([+\-×])\s*(\d+)/.exec(data.question);
-  const a = Number(match[1]);
-  const op = match[2];
-  const b = Number(match[3]);
-  const answer = op === '+' ? a + b : op === '-' ? a - b : a * b;
-  return { challengeId: data.challengeId, question: data.question, answer };
-}
-
 before(async () => {
   await new Promise((resolve) => {
     server.listen(0, () => {
@@ -109,54 +98,26 @@ describe('PharmaHub End-to-End SaaS Lifecycle', () => {
   let createdPharmacy;
   let createdDocId;
 
-  test('Super Admin login requires server-side math captcha & starts with zero demo data', async () => {
+  test('Super Admin login works without math captcha & starts with zero demo data', async () => {
     const health = await req('GET', '/api/public/health');
     assert.equal(health.status, 200);
     assert.equal(health.json.status, 'ok');
 
-    // Wrong / missing captcha answer must fail
-    const badCap = await req('GET', '/api/auth/admin-captcha');
-    assert.equal(badCap.status, 200);
-    assert.equal(badCap.json.answer, undefined); // Server NEVER leaks answer!
+    // Removed endpoint must return 404
+    const removedCap = await req('GET', '/api/auth/admin-captcha');
+    assert.equal(removedCap.status, 404);
 
-    const failLogin = await req('POST', '/api/auth/login', {
-      body: {
-        portal: 'super_admin',
-        loginId: 'admin@pharmahub.in',
-        password: 'ChangeMe@123!',
-        captchaId: badCap.json.challengeId,
-        captchaAnswer: 999999,
-      },
-    });
-    assert.equal(failLogin.status, 401);
-    assert.equal(failLogin.json.code, 'CAPTCHA_FAILED');
-
-    // Correct server-side math answer succeeds
-    const cap = await solveCaptcha(baseUrl);
+    // Direct login with email + password succeeds
     const login = await req('POST', '/api/auth/login', {
       body: {
         portal: 'super_admin',
         loginId: 'admin@pharmahub.in',
         password: 'ChangeMe@123!',
-        captchaId: cap.challengeId,
-        captchaAnswer: cap.answer,
       },
     });
     assert.equal(login.status, 200);
     assert.equal(login.json.user.role, 'super_admin');
     adminToken = login.json.token;
-
-    // Replay of the SAME captchaId must fail
-    const replay = await req('POST', '/api/auth/login', {
-      body: {
-        portal: 'super_admin',
-        loginId: 'admin@pharmahub.in',
-        password: 'ChangeMe@123!',
-        captchaId: cap.challengeId,
-        captchaAnswer: cap.answer,
-      },
-    });
-    assert.equal(replay.status, 401);
 
     // Zero sample/demo pharmacies present on clean boot
     const emptyPh = await req('GET', '/api/super-admin/pharmacies', { token: adminToken });

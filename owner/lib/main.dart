@@ -1,16 +1,27 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'core/api_client.dart';
 import 'core/tw_theme.dart';
-import 'core/tw_widgets.dart';
 import 'ui/force_password_screen.dart';
 import 'ui/login_screen.dart';
 import 'ui/marketing/home_page.dart';
 import 'ui/marketing/solution_pages.dart';
 import 'ui/owner_sections_view.dart';
 import 'ui/shell_screen.dart';
+import 'ui/splash_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.white,
+      statusBarIconBrightness: Brightness.dark,
+      statusBarBrightness: Brightness.light,
+      systemNavigationBarColor: Colors.white,
+      systemNavigationBarIconBrightness: Brightness.dark,
+    ),
+  );
   runApp(const PharmaHubOwnerApp());
 }
 
@@ -23,7 +34,7 @@ class PharmaHubOwnerApp extends StatefulWidget {
 
 class _PharmaHubOwnerAppState extends State<PharmaHubOwnerApp> {
   bool _bootstrapping = true;
-  bool _showLogin = false;
+  bool _showLogin = !kIsWeb; // Mobile APK opens straight to Login after animated splash
   Map<String, dynamic>? _user;
   Map<String, dynamic>? _pharmacy;
   String? _legalPage;
@@ -36,6 +47,11 @@ class _PharmaHubOwnerAppState extends State<PharmaHubOwnerApp> {
   }
 
   Future<void> _restoreSession() async {
+    final minSplash = Future<void>.delayed(
+      kIsWeb
+          ? const Duration(milliseconds: 900)
+          : const Duration(milliseconds: 1900),
+    );
     await OwnerApiClient.instance.loadToken();
     if (OwnerApiClient.instance.token != null) {
       try {
@@ -51,6 +67,7 @@ class _PharmaHubOwnerAppState extends State<PharmaHubOwnerApp> {
         await OwnerApiClient.instance.setToken(null);
       }
     }
+    await minSplash;
     if (mounted) setState(() => _bootstrapping = false);
   }
 
@@ -58,21 +75,7 @@ class _PharmaHubOwnerAppState extends State<PharmaHubOwnerApp> {
   Widget build(BuildContext context) {
     Widget home;
     if (_bootstrapping) {
-      home = Scaffold(
-        body: ListView(
-          padding: const EdgeInsets.all(24),
-          children: const [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TwSkeleton(width: 200, height: 26),
-            ),
-            SizedBox(height: 18),
-            TwSkeletonCardGrid(count: 4),
-            SizedBox(height: 18),
-            TwSkeletonList(rows: 5),
-          ],
-        ),
-      );
+      home = const AnimatedSplashScreen();
     } else if (_legalPage != null) {
       home = Scaffold(
         appBar: AppBar(
@@ -112,17 +115,18 @@ class _PharmaHubOwnerAppState extends State<PharmaHubOwnerApp> {
             }),
             onOpenLegal: (page) => setState(() => _legalPage = page),
           ),
-          Positioned(
-            top: 16,
-            left: 16,
-            child: SafeArea(
-              child: TextButton.icon(
-                onPressed: () => setState(() => _showLogin = false),
-                icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                label: const Text('Back to Home'),
+          if (kIsWeb)
+            Positioned(
+              top: 16,
+              left: 16,
+              child: SafeArea(
+                child: TextButton.icon(
+                  onPressed: () => setState(() => _showLogin = false),
+                  icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                  label: const Text('Back to Home'),
+                ),
               ),
             ),
-          ),
         ],
       );
     } else if (_user!['must_change_password'] == true) {
@@ -132,7 +136,7 @@ class _PharmaHubOwnerAppState extends State<PharmaHubOwnerApp> {
         onLogout: () => setState(() {
           _user = null;
           _pharmacy = null;
-          _showLogin = false;
+          _showLogin = !kIsWeb;
         }),
       );
     } else {
@@ -143,16 +147,28 @@ class _PharmaHubOwnerAppState extends State<PharmaHubOwnerApp> {
         onLogout: () => setState(() {
           _user = null;
           _pharmacy = null;
-          _showLogin = false;
+          _showLogin = !kIsWeb;
         }),
       );
     }
 
     return MaterialApp(
-      title: 'PharmaHub — Smart Pharmacy Software & Owner Portal',
+      title: 'PharmaHub',
       debugShowCheckedModeBanner: false,
       theme: buildOwnerTheme(),
-      home: home,
+      home: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 350),
+        child: KeyedSubtree(
+          key: ValueKey(_bootstrapping
+              ? 'splash'
+              : _user != null
+                  ? (_user!['must_change_password'] == true ? 'pwd' : 'shell')
+                  : _showLogin
+                      ? 'login'
+                      : 'home'),
+          child: home,
+        ),
+      ),
     );
   }
 }

@@ -147,10 +147,11 @@ class _OwnerDashboardViewState extends State<OwnerDashboardView> {
     final noScrollbar =
         ScrollConfiguration.of(context).copyWith(scrollbars: false);
 
+    final isMobile = MediaQuery.sizeOf(context).width < 600;
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.all(isMobile ? 14 : 20),
         children: [
           // 1. HERO BANNER (Sapphire-Indigo gradient)
           Container(
@@ -346,27 +347,26 @@ class _OwnerDashboardViewState extends State<OwnerDashboardView> {
               ),
             ),
 
-          // 2. 5 KPI CARDS (matching Admin design!)
+          // 2. 5 KPI CARDS (2-col compact grid on mobile!)
           LayoutBuilder(
             builder: (_, c) {
               final cols = c.maxWidth > 1180
                   ? 5
                   : c.maxWidth > 840
                       ? 3
-                      : c.maxWidth > 540
-                          ? 2
-                          : 1;
+                      : 2;
+              final compact = cols == 2 && c.maxWidth < 540;
               return GridView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: cols,
-                  crossAxisSpacing: 14,
-                  mainAxisSpacing: 14,
-                  mainAxisExtent: 156,
+                  crossAxisSpacing: compact ? 10 : 14,
+                  mainAxisSpacing: compact ? 10 : 14,
+                  mainAxisExtent: compact ? 132 : 156,
                 ),
                 itemCount: kpis.length,
-                itemBuilder: (_, i) => _KpiCard(item: kpis[i]),
+                itemBuilder: (_, i) => _KpiCard(item: kpis[i], compact: compact),
               );
             },
           ),
@@ -394,24 +394,40 @@ class _OwnerDashboardViewState extends State<OwnerDashboardView> {
                         style:
                             TextStyle(fontSize: 12, color: TwColors.slate500),
                       ),
-                      const SizedBox(height: 16),
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 10,
-                        children: [
-                          _MiniMetric('Today',
-                              currency.format(stats['todaySales'] ?? 0),
-                              TwColors.indigo700),
-                          _MiniMetric('Last 7 Days',
-                              currency.format(stats['weekSalesTotal'] ?? 0),
-                              TwColors.violet600),
-                          _MiniMetric('Total Bills',
-                              '${stats['totalBillsCount'] ?? 0}',
-                              TwColors.cyan500),
-                          _MiniMetric('Stock Units',
-                              '${stats['totalUnitsInStock'] ?? 0}',
-                              TwColors.emerald500),
-                        ],
+                      const SizedBox(height: 14),
+                      LayoutBuilder(
+                        builder: (_, mc) {
+                          final miniTiles = [
+                            _MiniMetric('Today',
+                                currency.format(stats['todaySales'] ?? 0),
+                                TwColors.indigo700),
+                            _MiniMetric('Last 7 Days',
+                                currency.format(stats['weekSalesTotal'] ?? 0),
+                                TwColors.violet600),
+                            _MiniMetric('Total Bills',
+                                '${stats['totalBillsCount'] ?? 0}',
+                                TwColors.cyan500),
+                            _MiniMetric('Stock Units',
+                                '${stats['totalUnitsInStock'] ?? 0}',
+                                TwColors.emerald500),
+                          ];
+                          if (mc.maxWidth < 460) {
+                            return GridView.count(
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              crossAxisCount: 2,
+                              crossAxisSpacing: 8,
+                              mainAxisSpacing: 8,
+                              childAspectRatio: 2.35,
+                              children: miniTiles,
+                            );
+                          }
+                          return Wrap(
+                            spacing: 12,
+                            runSpacing: 10,
+                            children: miniTiles,
+                          );
+                        },
                       ),
                       const SizedBox(height: 16),
                       SalesAreaChart(series: salesSeries),
@@ -595,25 +611,31 @@ class _OwnerDashboardViewState extends State<OwnerDashboardView> {
 }
 
 class _KpiCard extends StatelessWidget {
-  const _KpiCard({required this.item});
+  const _KpiCard({required this.item, this.compact = false});
   final _KpiItem item;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(compact ? 14 : 18),
         border: Border.all(color: TwColors.slate200),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(height: 3.5, color: item.accent),
+          Container(height: 3, color: item.accent),
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              padding: EdgeInsets.fromLTRB(
+                compact ? 11 : 16,
+                compact ? 9 : 12,
+                compact ? 11 : 16,
+                compact ? 6 : 8,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -621,16 +643,17 @@ class _KpiCard extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Container(
-                        padding: const EdgeInsets.all(6),
+                        padding: EdgeInsets.all(compact ? 5 : 6),
                         decoration: BoxDecoration(
                           color: item.accent.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(9),
+                          borderRadius: BorderRadius.circular(8),
                         ),
-                        child: Icon(item.icon, size: 16, color: item.accent),
+                        child: Icon(item.icon,
+                            size: compact ? 14 : 16, color: item.accent),
                       ),
                       Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
+                        padding: EdgeInsets.symmetric(
+                            horizontal: compact ? 6 : 8, vertical: 2),
                         decoration: BoxDecoration(
                           color: item.badgeBg,
                           borderRadius: BorderRadius.circular(999),
@@ -638,7 +661,7 @@ class _KpiCard extends StatelessWidget {
                         child: Text(
                           item.badge,
                           style: TextStyle(
-                            fontSize: 10,
+                            fontSize: compact ? 9.5 : 10,
                             fontWeight: FontWeight.w700,
                             color: item.badgeColor,
                           ),
@@ -646,34 +669,39 @@ class _KpiCard extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
+                  SizedBox(height: compact ? 6 : 8),
                   Text(
                     item.title,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11.5,
+                    style: TextStyle(
+                      fontSize: compact ? 10.5 : 11.5,
                       color: TwColors.slate500,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    item.value,
-                    style: const TextStyle(
-                      fontSize: 21,
-                      fontWeight: FontWeight.w800,
-                      color: TwColors.slate900,
+                  const SizedBox(height: 1),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      item.value,
+                      style: TextStyle(
+                        fontSize: compact ? 18 : 21,
+                        fontWeight: FontWeight.w800,
+                        color: TwColors.slate900,
+                      ),
                     ),
                   ),
                   Text(
                     item.subtitle,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 10.5, color: TwColors.slate400),
+                    style: TextStyle(
+                        fontSize: compact ? 9.5 : 10.5,
+                        color: TwColors.slate400),
                   ),
                   const Spacer(),
                   SizedBox(
-                    height: 22,
+                    height: compact ? 16 : 22,
                     width: double.infinity,
                     child: CustomPaint(
                       painter: MiniSparklinePainter(

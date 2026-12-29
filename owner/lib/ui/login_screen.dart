@@ -222,11 +222,27 @@ class _OwnerLoginScreenState extends State<OwnerLoginScreen> {
                             width: 44,
                             height: 44,
                             decoration: BoxDecoration(
-                              color: TwColors.indigo700,
                               borderRadius: BorderRadius.circular(12),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0x222563EB),
+                                  blurRadius: 8,
+                                  offset: Offset(0, 3),
+                                ),
+                              ],
                             ),
-                            child: const Icon(Icons.local_pharmacy_rounded,
-                                color: Colors.white),
+                            clipBehavior: Clip.antiAlias,
+                            child: Image.asset(
+                              'assets/images/app_icon.png',
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Container(
+                                color: TwColors.indigo700,
+                                child: const Icon(
+                                  Icons.local_pharmacy_rounded,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
                           ),
                           const SizedBox(width: 12),
                           const Column(

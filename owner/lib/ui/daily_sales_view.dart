@@ -387,67 +387,72 @@ class _DailySalesViewState extends State<DailySalesView> {
   Future<void> _editPendingEntry(Map<String, dynamic> entry) async {
     final qtyCtrl =
         TextEditingController(text: entry['sold_qty']?.toString() ?? '1');
+    bool updating = false;
     final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Edit Sold Qty — ${entry['medicine_name_snapshot']}'),
-        content: SizedBox(
-          width: 360,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Stock before entry: ${entry['stock_before']} ${entry['unit_snapshot'] ?? ''}',
-                style: const TextStyle(fontSize: 12.5, color: TwColors.slate500),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: qtyCtrl,
-                autofocus: true,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: InputDecoration(
-                  labelText: 'Sold Quantity (${entry['unit_snapshot'] ?? ''})',
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text('Edit Sold Qty — ${entry['medicine_name_snapshot']}'),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Stock before entry: ${entry['stock_before']} ${entry['unit_snapshot'] ?? ''}',
+                  style: const TextStyle(fontSize: 12.5, color: TwColors.slate500),
                 ),
-                onSubmitted: (_) async {
-                  final q = int.tryParse(qtyCtrl.text.trim()) ?? 0;
-                  if (q <= 0) return;
-                  try {
-                    await OwnerApiClient.instance.put(
-                      '/api/owner/daily-sales/${entry['id']}',
-                      {'sold_qty': q},
-                    );
-                    if (ctx.mounted) Navigator.pop(ctx, true);
-                  } catch (e) {
-                    if (ctx.mounted) TwToast.error(ctx, e.toString());
-                  }
-                },
-              ),
-            ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: qtyCtrl,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: InputDecoration(
+                    labelText: 'Sold Quantity (${entry['unit_snapshot'] ?? ''})',
+                  ),
+                ),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+                onPressed: updating ? null : () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            ElevatedButton.icon(
+              onPressed: updating
+                  ? null
+                  : () async {
+                      final q = int.tryParse(qtyCtrl.text.trim()) ?? 0;
+                      if (q <= 0) return;
+                      setLocal(() => updating = true);
+                      try {
+                        await OwnerApiClient.instance.put(
+                          '/api/owner/daily-sales/${entry['id']}',
+                          {'sold_qty': q},
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setLocal(() => updating = false);
+                          TwToast.error(ctx, e.toString());
+                        }
+                      }
+                    },
+              icon: updating
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.save_rounded, size: 17),
+              label: Text(updating ? 'Updating...' : 'Update'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () async {
-              final q = int.tryParse(qtyCtrl.text.trim()) ?? 0;
-              if (q <= 0) return;
-              try {
-                await OwnerApiClient.instance.put(
-                  '/api/owner/daily-sales/${entry['id']}',
-                  {'sold_qty': q},
-                );
-                if (ctx.mounted) Navigator.pop(ctx, true);
-              } catch (e) {
-                if (ctx.mounted) TwToast.error(ctx, e.toString());
-              }
-            },
-            child: const Text('Update'),
-          ),
-        ],
       ),
     );
     if (saved == true) _load(silent: true);
@@ -596,7 +601,7 @@ class _DailySalesViewState extends State<DailySalesView> {
           Container(height: 3.5, color: accent),
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -604,19 +609,23 @@ class _DailySalesViewState extends State<DailySalesView> {
                   Text(title,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                          fontSize: 12,
+                          fontSize: 11.5,
                           color: TwColors.slate500,
                           fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 4),
-                  Text(value,
-                      style: const TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                          color: TwColors.slate900)),
+                  const SizedBox(height: 2),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(value,
+                        style: const TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w800,
+                            color: TwColors.slate900)),
+                  ),
                   Text(sub,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                          fontSize: 11, color: TwColors.slate400)),
+                          fontSize: 10.5, color: TwColors.slate400)),
                 ],
               ),
             ),
@@ -1191,17 +1200,18 @@ class _DailySalesViewState extends State<DailySalesView> {
         ),
         const SizedBox(height: 18),
 
-        // 4 Top-Strip ERP KPI Cards
+        // 4 Top-Strip ERP KPI Cards (clean 2x2 compact grid on mobile!)
         LayoutBuilder(
           builder: (_, c) {
-            final cols = c.maxWidth > 900 ? 4 : c.maxWidth > 540 ? 2 : 1;
+            final cols = c.maxWidth > 900 ? 4 : 2;
+            final compact = c.maxWidth < 540;
             return GridView.count(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               crossAxisCount: cols,
-              crossAxisSpacing: 14,
-              mainAxisSpacing: 14,
-              childAspectRatio: cols == 4 ? 2.0 : 2.5,
+              crossAxisSpacing: compact ? 10 : 14,
+              mainAxisSpacing: compact ? 10 : 14,
+              childAspectRatio: cols == 4 ? 2.0 : (compact ? 1.65 : 2.3),
               children: [
                 _topStripKpi('Bills on Date', '$totalBills',
                     _formatDateLabel(_selectedDate), TwColors.indigo700),

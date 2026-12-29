@@ -105,9 +105,11 @@ class _MedicinesViewState extends State<MedicinesView> {
     final stripsCtrl = TextEditingController();
     final tabsPerStripCtrl = TextEditingController(text: '10');
     final formKey = GlobalKey<FormState>();
+    bool saving = false;
 
     final saved = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           void recalcTablets() {
@@ -271,41 +273,63 @@ class _MedicinesViewState extends State<MedicinesView> {
             ),
             actions: [
               TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
+                  onPressed: saving ? null : () => Navigator.pop(ctx, false),
                   child: const Text('Cancel')),
-              ElevatedButton(
-                onPressed: () async {
-                  if (!formKey.currentState!.validate()) return;
-                  final payload = {
-                    'name': nameCtrl.text.trim(),
-                    'manufacturer': companyCtrl.text.trim(),
-                    'category': selectedType,
-                    'batch_no': batchCtrl.text.trim(),
-                    'quantity': int.tryParse(qtyCtrl.text.trim()) ?? 0,
-                    'unit': unitCtrl.text.trim().isEmpty
-                        ? _defaultUnitForType(selectedType)
-                        : unitCtrl.text.trim(),
-                    'mrp': double.tryParse(mrpCtrl.text.trim()) ?? 0,
-                    'selling_price': double.tryParse(mrpCtrl.text.trim()) ?? 0,
-                    'expiry_date':
-                        expCtrl.text.trim().isEmpty ? null : expCtrl.text.trim(),
-                  };
-                  try {
-                    if (existing == null) {
-                      await OwnerApiClient.instance
-                          .post('/api/owner/medicines', payload);
-                    } else {
-                      await OwnerApiClient.instance.put(
-                          '/api/owner/medicines/${existing['id']}', payload);
-                    }
-                    if (ctx.mounted) Navigator.pop(ctx, true);
-                  } catch (e) {
-                    if (ctx.mounted) {
-                      TwToast.error(ctx, e.toString());
-                    }
-                  }
-                },
-                child: Text(existing == null ? 'Add Medicine' : 'Save Changes'),
+              ElevatedButton.icon(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        if (!formKey.currentState!.validate()) return;
+                        setLocal(() => saving = true);
+                        final payload = {
+                          'name': nameCtrl.text.trim(),
+                          'manufacturer': companyCtrl.text.trim(),
+                          'category': selectedType,
+                          'batch_no': batchCtrl.text.trim(),
+                          'quantity': int.tryParse(qtyCtrl.text.trim()) ?? 0,
+                          'unit': unitCtrl.text.trim().isEmpty
+                              ? _defaultUnitForType(selectedType)
+                              : unitCtrl.text.trim(),
+                          'mrp': double.tryParse(mrpCtrl.text.trim()) ?? 0,
+                          'selling_price':
+                              double.tryParse(mrpCtrl.text.trim()) ?? 0,
+                          'expiry_date': expCtrl.text.trim().isEmpty
+                              ? null
+                              : expCtrl.text.trim(),
+                        };
+                        try {
+                          if (existing == null) {
+                            await OwnerApiClient.instance
+                                .post('/api/owner/medicines', payload);
+                          } else {
+                            await OwnerApiClient.instance.put(
+                                '/api/owner/medicines/${existing['id']}',
+                                payload);
+                          }
+                          if (ctx.mounted) Navigator.pop(ctx, true);
+                        } catch (e) {
+                          if (ctx.mounted) {
+                            setLocal(() => saving = false);
+                            TwToast.error(ctx, e.toString());
+                          }
+                        }
+                      },
+                icon: saving
+                    ? const SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
+                      )
+                    : Icon(
+                        existing == null
+                            ? Icons.add_rounded
+                            : Icons.save_rounded,
+                        size: 17,
+                      ),
+                label: Text(saving
+                    ? 'Saving...'
+                    : (existing == null ? 'Add Medicine' : 'Save Changes')),
               ),
             ],
           );
@@ -407,7 +431,14 @@ class _MedicinesViewState extends State<MedicinesView> {
                         }
                       }
                     },
-              icon: const Icon(Icons.cloud_upload_outlined, size: 17),
+              icon: importing
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.cloud_upload_outlined, size: 17),
               label: Text(importing ? 'Importing...' : 'Import All Rows'),
             ),
           ],
@@ -596,13 +627,16 @@ class _MedicinesViewState extends State<MedicinesView> {
               if (_loading)
                 const Padding(
                   padding: EdgeInsets.all(16),
-                  child: TwSkeleton(height: 200, borderRadius: 12),
+                  child: TwSkeletonTable(rows: 5),
                 )
               else if (visible.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(32),
                   child: Center(
-                    child: Text('No $_selectedType medicines found.',
+                    child: Text(
+                        _selectedType == 'All'
+                            ? 'No medicines found.'
+                            : 'No $_selectedType medicines found.',
                         style: const TextStyle(color: TwColors.slate500)),
                   ),
                 )

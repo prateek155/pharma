@@ -10,8 +10,6 @@ const {
   checkOwnerLoginLock,
   recordOwnerFailedLogin,
   clearOwnerFailedLogin,
-  generateAdminCaptcha,
-  verifyAdminCaptcha,
 } = require('../services/authSecurityService');
 const { sendPasswordResetEmail } = require('../services/emailService');
 
@@ -21,8 +19,6 @@ const loginSchema = z.object({
   loginId: z.string().min(2).max(160),
   password: z.string().min(4).max(128),
   portal: z.enum(['super_admin', 'owner']).optional(),
-  captchaId: z.string().optional(),
-  captchaAnswer: z.union([z.string(), z.number()]).optional(),
 });
 
 const changePasswordSchema = z.object({
@@ -60,35 +56,14 @@ function formatWait(seconds) {
   return m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
 
-// Server-side arithmetic challenge for Super Admin login
-router.get('/admin-captcha', async (_req, res, next) => {
-  try {
-    const challenge = await generateAdminCaptcha();
-    return res.json(challenge);
-  } catch (err) {
-    return next(err);
-  }
-});
-
 router.post('/login', async (req, res, next) => {
   try {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: 'Invalid login credentials format.' });
     }
-    const { loginId, password, portal, captchaId, captchaAnswer } = parsed.data;
+    const { loginId, password, portal } = parsed.data;
     const isAdminPortal = portal === 'super_admin';
-
-    // Super Admin login strictly requires server-side math captcha BEFORE password check
-    if (isAdminPortal) {
-      const cap = await verifyAdminCaptcha(captchaId, captchaAnswer);
-      if (!cap.valid) {
-        return res.status(401).json({
-          error: cap.reason,
-          code: 'CAPTCHA_FAILED',
-        });
-      }
-    }
 
     // Owner portal rate-limit check BEFORE looking up / verifying password (5 attempts -> 10 min wait)
     if (!isAdminPortal) {
@@ -103,17 +78,6 @@ router.post('/login', async (req, res, next) => {
     }
 
     const user = await repo.findUserByLoginIdOrEmail(loginId);
-
-    // Enforce captcha even if someone hits /login without specifying portal:'super_admin'
-    if (user && user.role === 'super_admin' && !isAdminPortal) {
-      const cap = await verifyAdminCaptcha(captchaId, captchaAnswer);
-      if (!cap.valid) {
-        return res.status(401).json({
-          error: cap.reason,
-          code: 'CAPTCHA_FAILED',
-        });
-      }
-    }
 
     if (!user || !user.is_active) {
       if (!isAdminPortal) {

@@ -137,11 +137,12 @@ class _ToastOverlayStack extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.sizeOf(context).width;
-    final maxW = (screenWidth - 36).clamp(240.0, 390.0);
+    final topInset = MediaQuery.paddingOf(context).top;
+    final maxW = (screenWidth - 32).clamp(240.0, 390.0);
 
     return Positioned(
-      top: 18,
-      left: 18,
+      top: topInset + 12,
+      left: 16,
       width: maxW,
       child: Material(
         type: MaterialType.transparency,

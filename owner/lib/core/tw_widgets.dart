@@ -224,27 +224,31 @@ class TwFullWidthDataTable extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minWidth: constraints.maxWidth),
-          child: DataTable(
-            headingRowColor: const WidgetStatePropertyAll(Color(0xFFF6F8FC)),
-            headingTextStyle: const TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.6,
-              color: TwColors.slate500,
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 600;
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: constraints.maxWidth),
+            child: DataTable(
+              headingRowColor: const WidgetStatePropertyAll(Color(0xFFF6F8FC)),
+              headingRowHeight: compact ? 42 : 48,
+              headingTextStyle: TextStyle(
+                fontSize: compact ? 10.5 : 11.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.5,
+                color: TwColors.slate500,
+              ),
+              dataRowMinHeight: compact ? 48 : dataRowMinHeight,
+              dataRowMaxHeight: compact ? 64 : dataRowMaxHeight,
+              horizontalMargin: compact ? 12 : 20,
+              columnSpacing: compact ? 14 : 22,
+              columns: columns,
+              rows: rows,
             ),
-            dataRowMinHeight: dataRowMinHeight,
-            dataRowMaxHeight: dataRowMaxHeight,
-            horizontalMargin: 20,
-            columnSpacing: 22,
-            columns: columns,
-            rows: rows,
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

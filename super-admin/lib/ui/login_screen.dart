@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../core/api_client.dart';
-import '../core/tw_widgets.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
@@ -28,59 +26,19 @@ class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _loginCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
-  final _captchaCtrl = TextEditingController();
   bool _loading = false;
-  bool _loadingCaptcha = true;
   bool _obscure = true;
-  String? _captchaId;
-  String? _captchaQuestion;
   String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadCaptcha();
-  }
 
   @override
   void dispose() {
     _loginCtrl.dispose();
     _passCtrl.dispose();
-    _captchaCtrl.dispose();
     super.dispose();
-  }
-
-  Future<void> _loadCaptcha() async {
-    setState(() {
-      _loadingCaptcha = true;
-      _captchaCtrl.clear();
-    });
-    try {
-      final res = await AdminApiClient.instance.get('/api/auth/admin-captcha');
-      if (mounted) {
-        setState(() {
-          _captchaId = res['challengeId']?.toString();
-          _captchaQuestion = res['question']?.toString();
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _captchaQuestion = 'Retry';
-          _error = 'Cannot load security question from ${ApiConfig.baseUrl}: $e';
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _loadingCaptcha = false);
-    }
   }
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    if (_captchaId == null || _captchaCtrl.text.trim().isEmpty) {
-      setState(() => _error = 'Please solve the security math question.');
-      return;
-    }
     setState(() {
       _loading = true;
       _error = null;
@@ -90,8 +48,6 @@ class _LoginScreenState extends State<LoginScreen> {
         'portal': 'super_admin',
         'loginId': _loginCtrl.text.trim(),
         'password': _passCtrl.text,
-        'captchaId': _captchaId,
-        'captchaAnswer': _captchaCtrl.text.trim(),
       });
       final user = res['user'] as Map<String, dynamic>;
       if (user['role'] != 'super_admin') {
@@ -101,8 +57,6 @@ class _LoginScreenState extends State<LoginScreen> {
       widget.onLoginSuccess(user);
     } catch (e) {
       setState(() => _error = e.toString());
-      // Server captcha is single-use: always fetch a fresh challenge after failure
-      await _loadCaptcha();
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -321,74 +275,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             ? 'Enter your password'
                             : null,
                       ),
-                      const SizedBox(height: 26),
-                      // Server-side Security Math Challenge (single-use)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: _fieldBorder),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.shield_outlined,
-                                size: 18, color: _primaryBtn),
-                            const SizedBox(width: 8),
-                            if (_loadingCaptcha)
-                              const TwSkeleton(width: 92, height: 18)
-                            else
-                              Text(
-                                _captchaQuestion ?? '—',
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF0F172A),
-                                ),
-                              ),
-                            IconButton(
-                              tooltip: 'New question',
-                              constraints: const BoxConstraints(
-                                  minWidth: 30, minHeight: 30),
-                              padding: EdgeInsets.zero,
-                              onPressed: _loadingCaptcha ? null : _loadCaptcha,
-                              icon: const Icon(Icons.refresh_rounded,
-                                  size: 18, color: _subtleText),
-                            ),
-                            const Spacer(),
-                            SizedBox(
-                              width: 84,
-                              child: TextFormField(
-                                controller: _captchaCtrl,
-                                keyboardType: TextInputType.number,
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.allow(
-                                      RegExp(r'^-?\d*'))
-                                ],
-                                onFieldSubmitted: (_) => _submit(),
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF0F172A),
-                                ),
-                                decoration: const InputDecoration(
-                                  hintText: 'Ans',
-                                  isDense: true,
-                                  contentPadding: EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 8),
-                                ),
-                                validator: (v) =>
-                                    (v == null || v.trim().isEmpty)
-                                        ? 'Required'
-                                        : null,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 30),
+                      const SizedBox(height: 36),
                       SizedBox(
                         height: 48,
                         child: ElevatedButton(

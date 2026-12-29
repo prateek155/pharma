@@ -47,9 +47,11 @@ class _BillingViewState extends State<BillingView> {
     final priceCtrl = TextEditingController(text: '0');
     String paymentMethod = 'CASH';
     String? selectedMedId;
+    bool saving = false;
 
     final created = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
           title: const Text('Create Daily Bill'),
@@ -126,34 +128,47 @@ class _BillingViewState extends State<BillingView> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () async {
-                try {
-                  await OwnerApiClient.instance.post('/api/owner/bills', {
-                    'customer_name': custCtrl.text.trim().isEmpty
-                        ? 'Walk-in Customer'
-                        : custCtrl.text.trim(),
-                    'customer_phone': phoneCtrl.text.trim(),
-                    'payment_method': paymentMethod,
-                    'items': [
-                      {
-                        'medicine_id': selectedMedId,
-                        'medicine_name': itemNameCtrl.text.trim(),
-                        'quantity': int.tryParse(qtyCtrl.text.trim()) ?? 1,
-                        'unit_price': double.tryParse(priceCtrl.text.trim()) ?? 0,
-                        'gst_percent': 12,
+            TextButton(onPressed: saving ? null : () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton.icon(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setLocal(() => saving = true);
+                      try {
+                        await OwnerApiClient.instance.post('/api/owner/bills', {
+                          'customer_name': custCtrl.text.trim().isEmpty
+                              ? 'Walk-in Customer'
+                              : custCtrl.text.trim(),
+                          'customer_phone': phoneCtrl.text.trim(),
+                          'payment_method': paymentMethod,
+                          'items': [
+                            {
+                              'medicine_id': selectedMedId,
+                              'medicine_name': itemNameCtrl.text.trim(),
+                              'quantity': int.tryParse(qtyCtrl.text.trim()) ?? 1,
+                              'unit_price':
+                                  double.tryParse(priceCtrl.text.trim()) ?? 0,
+                              'gst_percent': 12,
+                            }
+                          ],
+                        });
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setLocal(() => saving = false);
+                          TwToast.error(ctx, e.toString());
+                        }
                       }
-                    ],
-                  });
-                  if (ctx.mounted) Navigator.pop(ctx, true);
-                } catch (e) {
-                  if (ctx.mounted) {
-                    TwToast.error(ctx, e.toString());
-                  }
-                }
-              },
-              child: const Text('Generate Bill'),
+                    },
+              icon: saving
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.receipt_long_rounded, size: 17),
+              label: Text(saving ? 'Generating...' : 'Generate Bill'),
             ),
           ],
         ),

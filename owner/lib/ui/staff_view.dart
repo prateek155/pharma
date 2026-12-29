@@ -76,77 +76,100 @@ class _StaffManagementViewState extends State<StaffManagementView> {
     final phoneCtrl = TextEditingController();
     final salaryCtrl = TextEditingController(text: '12000');
     final formKey = GlobalKey<FormState>();
+    bool saving = false;
 
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Add Staff Member'),
-        content: SizedBox(
-          width: 420,
-          child: Form(
-            key: formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Full Name *'),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Required' : null,
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: roleCtrl,
-                  decoration:
-                      const InputDecoration(labelText: 'Role / Designation'),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        controller: phoneCtrl,
-                        keyboardType: TextInputType.phone,
-                        decoration:
-                            const InputDecoration(labelText: 'Phone Number *'),
-                        validator: (v) => (v == null || v.trim().length < 6)
-                            ? 'Required'
-                            : null,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Add Staff Member'),
+          content: SizedBox(
+            width: 420,
+            child: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(labelText: 'Full Name *'),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Required' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: roleCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'Role / Designation'),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: phoneCtrl,
+                          keyboardType: TextInputType.phone,
+                          decoration:
+                              const InputDecoration(labelText: 'Phone Number *'),
+                          validator: (v) => (v == null || v.trim().length < 6)
+                              ? 'Required'
+                              : null,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextFormField(
-                        controller: salaryCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration:
-                            const InputDecoration(labelText: 'Monthly Salary ₹'),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextFormField(
+                          controller: salaryCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                              labelText: 'Monthly Salary ₹'),
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+                onPressed: saving ? null : () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            ElevatedButton.icon(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (!formKey.currentState!.validate()) return;
+                      setLocal(() => saving = true);
+                      try {
+                        await OwnerApiClient.instance.post('/api/owner/staff', {
+                          'name': nameCtrl.text.trim(),
+                          'role_title': roleCtrl.text.trim(),
+                          'phone': phoneCtrl.text.trim(),
+                          'monthly_salary':
+                              double.tryParse(salaryCtrl.text.trim()) ?? 0,
+                        });
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setLocal(() => saving = false);
+                          TwToast.error(ctx, e.toString());
+                        }
+                      }
+                    },
+              icon: saving
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.person_add_alt_1_rounded, size: 17),
+              label: Text(saving ? 'Saving...' : 'Save Staff'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () async {
-              if (!formKey.currentState!.validate()) return;
-              await OwnerApiClient.instance.post('/api/owner/staff', {
-                'name': nameCtrl.text.trim(),
-                'role_title': roleCtrl.text.trim(),
-                'phone': phoneCtrl.text.trim(),
-                'monthly_salary': double.tryParse(salaryCtrl.text.trim()) ?? 0,
-              });
-              if (ctx.mounted) Navigator.pop(ctx, true);
-            },
-            child: const Text('Save Staff'),
-          ),
-        ],
       ),
     );
     if (ok == true) _load();
@@ -215,9 +238,11 @@ class _StaffManagementViewState extends State<StaffManagementView> {
         TextEditingController(text: DateFormat('yyyy-MM-dd').format(DateTime.now()));
     String status = 'PAID';
     String mode = 'CASH';
+    bool saving = false;
 
     final ok = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
           title: const Text('Record Staff Salary'),
@@ -301,21 +326,41 @@ class _StaffManagementViewState extends State<StaffManagementView> {
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
+                onPressed: saving ? null : () => Navigator.pop(ctx, false),
                 child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () async {
-                await OwnerApiClient.instance.post('/api/owner/staff/salaries', {
-                  'staff_id': staffId,
-                  'salary_month': monthCtrl.text.trim(),
-                  'amount': double.tryParse(amountCtrl.text.trim()) ?? 0,
-                  'status': status,
-                  'paid_date': status == 'PAID' ? paidDateCtrl.text.trim() : null,
-                  'payment_mode': mode,
-                });
-                if (ctx.mounted) Navigator.pop(ctx, true);
-              },
-              child: const Text('Save Record'),
+            ElevatedButton.icon(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setLocal(() => saving = true);
+                      try {
+                        await OwnerApiClient.instance
+                            .post('/api/owner/staff/salaries', {
+                          'staff_id': staffId,
+                          'salary_month': monthCtrl.text.trim(),
+                          'amount': double.tryParse(amountCtrl.text.trim()) ?? 0,
+                          'status': status,
+                          'paid_date':
+                              status == 'PAID' ? paidDateCtrl.text.trim() : null,
+                          'payment_mode': mode,
+                        });
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setLocal(() => saving = false);
+                          TwToast.error(ctx, e.toString());
+                        }
+                      }
+                    },
+              icon: saving
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.save_rounded, size: 17),
+              label: Text(saving ? 'Saving...' : 'Save Record'),
             ),
           ],
         ),
@@ -371,7 +416,7 @@ class _StaffManagementViewState extends State<StaffManagementView> {
           Container(height: 3.5, color: accent),
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -379,19 +424,23 @@ class _StaffManagementViewState extends State<StaffManagementView> {
                   Text(title,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                          fontSize: 12,
+                          fontSize: 11.5,
                           color: TwColors.slate500,
                           fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 4),
-                  Text(value,
-                      style: const TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                          color: TwColors.slate900)),
+                  const SizedBox(height: 2),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(value,
+                        style: const TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w800,
+                            color: TwColors.slate900)),
+                  ),
                   Text(sub,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                          fontSize: 11, color: TwColors.slate400)),
+                          fontSize: 10.5, color: TwColors.slate400)),
                 ],
               ),
             ),
@@ -485,17 +534,18 @@ class _StaffManagementViewState extends State<StaffManagementView> {
         ),
         const SizedBox(height: 18),
 
-        // 4 Top-Strip ERP KPI Cards matching rest of Owner Portal
+        // 4 Top-Strip ERP KPI Cards (clean 2x2 compact grid on mobile!)
         LayoutBuilder(
           builder: (_, c) {
-            final cols = c.maxWidth > 900 ? 4 : c.maxWidth > 540 ? 2 : 1;
+            final cols = c.maxWidth > 900 ? 4 : 2;
+            final compact = c.maxWidth < 540;
             return GridView.count(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               crossAxisCount: cols,
-              crossAxisSpacing: 14,
-              mainAxisSpacing: 14,
-              childAspectRatio: cols == 4 ? 2.0 : 2.5,
+              crossAxisSpacing: compact ? 10 : 14,
+              mainAxisSpacing: compact ? 10 : 14,
+              childAspectRatio: cols == 4 ? 2.0 : (compact ? 1.65 : 2.3),
               children: [
                 _topStripKpi('Total Staff', '${_staff.length}',
                     'Active team members', TwColors.indigo700),

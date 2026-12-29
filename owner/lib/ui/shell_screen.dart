@@ -294,82 +294,105 @@ class _OwnerShellState extends State<OwnerShell> {
         .join();
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
-      color: TwColors.slate50,
-      child: Row(
-        children: [
-          if (!wide) ...[
-            Builder(
-              builder: (ctx) => IconButton(
-                icon: const Icon(Icons.menu_rounded),
-                onPressed: () => Scaffold.of(ctx).openDrawer(),
-              ),
-            ),
-            const SizedBox(width: 6),
-          ],
-          Flexible(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 340),
-              child: Container(
-                height: 44,
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: TwColors.slate200),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x0A0F172A),
-                      blurRadius: 10,
-                      offset: Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: TextField(
-                  onSubmitted: (_) => setState(() => _index = 1),
-                  decoration: const InputDecoration(
-                    hintText: 'Search medicines, invoices...',
-                    hintStyle:
-                        TextStyle(fontSize: 13, color: TwColors.slate400),
-                    prefixIcon: Icon(Icons.search_rounded,
-                        size: 19, color: TwColors.slate400),
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    filled: false,
-                    contentPadding:
-                        EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(bottom: BorderSide(color: TwColors.slate200)),
+      ),
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            wide ? 20 : 12,
+            wide ? 12 : 8,
+            wide ? 20 : 12,
+            wide ? 10 : 8,
+          ),
+          child: Row(
+            children: [
+              if (!wide) ...[
+                Builder(
+                  builder: (ctx) => IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.menu_rounded, color: TwColors.slate800),
+                    onPressed: () => Scaffold.of(ctx).openDrawer(),
                   ),
                 ),
+                const SizedBox(width: 4),
+                const Text(
+                  'PharmaHub',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: TwColors.slate900,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+              ] else
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 340),
+                    child: Container(
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: TwColors.slate50,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: TwColors.slate200),
+                      ),
+                      child: TextField(
+                        onSubmitted: (_) => setState(() => _index = 1),
+                        decoration: const InputDecoration(
+                          hintText: 'Search medicines, invoices...',
+                          hintStyle:
+                              TextStyle(fontSize: 13, color: TwColors.slate400),
+                          prefixIcon: Icon(Icons.search_rounded,
+                              size: 19, color: TwColors.slate400),
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          filled: false,
+                          contentPadding:
+                              EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              const Spacer(),
+              if (!wide) ...[
+                _TopIconButton(
+                  icon: Icons.search_rounded,
+                  tooltip: 'Search Medicines',
+                  onTap: () => setState(() => _index = 1),
+                ),
+                const SizedBox(width: 6),
+              ],
+              _TopIconButton(
+                icon: Icons.notifications_none_rounded,
+                tooltip: 'Notifications',
+                badgeCount: _unreadNotifs,
+                onTap: () => setState(() => _index = 7),
               ),
-            ),
+              SizedBox(width: wide ? 8 : 6),
+              _TopIconButton(
+                icon: Icons.chat_bubble_outline_rounded,
+                tooltip: 'Help Chat',
+                onTap: () => setState(() => _index = 6),
+              ),
+              SizedBox(width: wide ? 10 : 6),
+              _AttachedAccountMenu(
+                wide: wide,
+                name: ownerName,
+                role: 'Pharmacy Owner',
+                initials: initials.isEmpty ? 'OW' : initials,
+                onProfile: () => setState(() => _index = 8),
+                onLogout: () async {
+                  await OwnerApiClient.instance.setToken(null);
+                  widget.onLogout();
+                },
+              ),
+            ],
           ),
-          const Spacer(),
-          const SizedBox(width: 10),
-          _TopIconButton(
-            icon: Icons.notifications_none_rounded,
-            tooltip: 'Notifications',
-            badgeCount: _unreadNotifs,
-            onTap: () => setState(() => _index = 7),
-          ),
-          const SizedBox(width: 8),
-          _TopIconButton(
-            icon: Icons.chat_bubble_outline_rounded,
-            tooltip: 'Help Chat',
-            onTap: () => setState(() => _index = 6),
-          ),
-          const SizedBox(width: 10),
-          _AttachedAccountMenu(
-            wide: wide,
-            name: ownerName,
-            role: 'Pharmacy Owner',
-            initials: initials.isEmpty ? 'OW' : initials,
-            onProfile: () => setState(() => _index = 8),
-            onLogout: () async {
-              await OwnerApiClient.instance.setToken(null);
-              widget.onLogout();
-            },
-          ),
-        ],
+        ),
       ),
     );
   }

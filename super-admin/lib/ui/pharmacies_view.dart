@@ -113,77 +113,93 @@ class _PharmaciesViewState extends State<PharmaciesView> {
     final loginCtrl = TextEditingController();
     final passCtrl = TextEditingController();
     final formKey = GlobalKey<FormState>();
+    bool creating = false;
 
     final created = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Add New Pharmacy'),
-        content: SizedBox(
-          width: 480,
-          child: SingleChildScrollView(
-            child: Form(
-              key: formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: TwColors.teal50,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: TwColors.teal100),
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Add New Pharmacy'),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: TwColors.teal50,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: TwColors.teal100),
+                      ),
+                      child: const Text(
+                        'Owner must change this temporary password within 24 hours and complete profile (license + encrypted .webp doc) before subdomain release.',
+                        style: TextStyle(fontSize: 12, color: TwColors.teal700),
+                      ),
                     ),
-                    child: const Text(
-                      'Owner must change this temporary password within 24 hours and complete profile (license + encrypted .webp doc) before subdomain release.',
-                      style: TextStyle(fontSize: 12, color: TwColors.teal700),
+                    const SizedBox(height: 12),
+                    _field(nameCtrl, 'Pharmacy Name *', 'e.g. Gupta Pharmacy'),
+                    _field(ownerCtrl, 'Owner Full Name *', 'e.g. Rajesh Gupta'),
+                    _field(phoneCtrl, 'Contact Number *', '+91 9876543210'),
+                    Row(
+                      children: [
+                        Expanded(child: _field(cityCtrl, 'City *', 'Jaipur')),
+                        const SizedBox(width: 12),
+                        Expanded(child: _field(stateCtrl, 'State *', 'Rajasthan')),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  _field(nameCtrl, 'Pharmacy Name *', 'e.g. Gupta Pharmacy'),
-                  _field(ownerCtrl, 'Owner Full Name *', 'e.g. Rajesh Gupta'),
-                  _field(phoneCtrl, 'Contact Number *', '+91 9876543210'),
-                  Row(
-                    children: [
-                      Expanded(child: _field(cityCtrl, 'City *', 'Jaipur')),
-                      const SizedBox(width: 12),
-                      Expanded(child: _field(stateCtrl, 'State *', 'Rajasthan')),
-                    ],
-                  ),
-                  _field(loginCtrl, 'Owner Login ID *', 'gupta-owner'),
-                  _field(passCtrl, 'Temporary Password * (min 6 chars)', 'Temp@123!'),
-                ],
+                    _field(loginCtrl, 'Owner Login ID *', 'gupta-owner'),
+                    _field(passCtrl, 'Temporary Password * (min 6 chars)', 'Temp@123!'),
+                  ],
+                ),
               ),
             ),
           ),
+          actions: [
+            TextButton(
+                onPressed: creating ? null : () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            ElevatedButton.icon(
+              onPressed: creating
+                  ? null
+                  : () async {
+                      if (!formKey.currentState!.validate()) return;
+                      setLocal(() => creating = true);
+                      try {
+                        await AdminApiClient.instance
+                            .post('/api/super-admin/pharmacies', {
+                          'name': nameCtrl.text.trim(),
+                          'ownerName': ownerCtrl.text.trim(),
+                          'contactNo': phoneCtrl.text.trim(),
+                          'city': cityCtrl.text.trim(),
+                          'state': stateCtrl.text.trim(),
+                          'loginId': loginCtrl.text.trim(),
+                          'password': passCtrl.text,
+                        });
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setLocal(() => creating = false);
+                          TwToast.error(ctx, e.toString());
+                        }
+                      }
+                    },
+              icon: creating
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.add_business_rounded, size: 17),
+              label: Text(creating ? 'Creating...' : 'Create Pharmacy'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () async {
-              if (!formKey.currentState!.validate()) return;
-              try {
-                await AdminApiClient.instance
-                    .post('/api/super-admin/pharmacies', {
-                  'name': nameCtrl.text.trim(),
-                  'ownerName': ownerCtrl.text.trim(),
-                  'contactNo': phoneCtrl.text.trim(),
-                  'city': cityCtrl.text.trim(),
-                  'state': stateCtrl.text.trim(),
-                  'loginId': loginCtrl.text.trim(),
-                  'password': passCtrl.text,
-                });
-                if (ctx.mounted) Navigator.pop(ctx, true);
-              } catch (e) {
-                if (ctx.mounted) {
-                  TwToast.error(ctx, e.toString());
-                }
-              }
-            },
-            child: const Text('Create Pharmacy'),
-          ),
-        ],
       ),
     );
 

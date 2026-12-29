@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../core/api_client.dart';
 import '../core/tw_theme.dart';
+import '../core/tw_toast.dart';
 import '../core/tw_widgets.dart';
 
 class SuppliersView extends StatefulWidget {
@@ -36,62 +37,85 @@ class _SuppliersViewState extends State<SuppliersView> {
     final shopCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
     final formKey = GlobalKey<FormState>();
+    bool saving = false;
 
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Add Supplier'),
-        content: SizedBox(
-          width: 420,
-          child: Form(
-            key: formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Supplier Name *'),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Required' : null,
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: shopCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Shop / Distributor Name *',
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Add Supplier'),
+          content: SizedBox(
+            width: 420,
+            child: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(labelText: 'Supplier Name *'),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Required' : null,
                   ),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Required' : null,
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: phoneCtrl,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(labelText: 'Phone Number *'),
-                  validator: (v) =>
-                      (v == null || v.trim().length < 6) ? 'Required' : null,
-                ),
-              ],
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: shopCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Shop / Distributor Name *',
+                    ),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Required' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(labelText: 'Phone Number *'),
+                    validator: (v) =>
+                        (v == null || v.trim().length < 6) ? 'Required' : null,
+                  ),
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+                onPressed: saving ? null : () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            ElevatedButton.icon(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (!formKey.currentState!.validate()) return;
+                      setLocal(() => saving = true);
+                      try {
+                        await OwnerApiClient.instance
+                            .post('/api/owner/suppliers', {
+                          'supplier_name': nameCtrl.text.trim(),
+                          'shop_name': shopCtrl.text.trim(),
+                          'phone': phoneCtrl.text.trim(),
+                        });
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setLocal(() => saving = false);
+                          TwToast.error(ctx, e.toString());
+                        }
+                      }
+                    },
+              icon: saving
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.save_rounded, size: 17),
+              label: Text(saving ? 'Saving...' : 'Save Supplier'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () async {
-              if (!formKey.currentState!.validate()) return;
-              await OwnerApiClient.instance.post('/api/owner/suppliers', {
-                'supplier_name': nameCtrl.text.trim(),
-                'shop_name': shopCtrl.text.trim(),
-                'phone': phoneCtrl.text.trim(),
-              });
-              if (ctx.mounted) Navigator.pop(ctx, true);
-            },
-            child: const Text('Save Supplier'),
-          ),
-        ],
       ),
     );
     if (ok == true) _load();
@@ -135,7 +159,7 @@ class _SuppliersViewState extends State<SuppliersView> {
           child: _loading
               ? const Padding(
                   padding: EdgeInsets.all(16),
-                  child: TwSkeleton(height: 180, borderRadius: 12),
+                  child: TwSkeletonTable(rows: 5),
                 )
               : _suppliers.isEmpty
                   ? const Padding(

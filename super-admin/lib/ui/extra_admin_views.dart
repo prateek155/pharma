@@ -343,95 +343,114 @@ class _DoctorsViewState extends State<DoctorsView> {
     final phoneCtrl = TextEditingController();
     final specCtrl = TextEditingController();
     final formKey = GlobalKey<FormState>();
+    bool saving = false;
 
     final created = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Add New Doctor'),
-        content: SizedBox(
-          width: 440,
-          child: Form(
-            key: formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Doctor Name *',
-                    hintText: 'e.g. Dr. Ramesh Sharma',
-                  ),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Required' : null,
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: specCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Specialization *',
-                    hintText: 'e.g. Cardiologist, General Physician',
-                  ),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Required' : null,
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        controller: phoneCtrl,
-                        keyboardType: TextInputType.phone,
-                        decoration: const InputDecoration(
-                          labelText: 'Phone Number *',
-                          hintText: '+91 9876543210',
-                        ),
-                        validator: (v) =>
-                            (v == null || v.trim().length < 6) ? 'Required' : null,
-                      ),
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Add New Doctor'),
+          content: SizedBox(
+            width: 440,
+            child: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Doctor Name *',
+                      hintText: 'e.g. Dr. Ramesh Sharma',
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextFormField(
-                        controller: cityCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'City *',
-                          hintText: 'e.g. Jaipur',
-                        ),
-                        validator: (v) =>
-                            (v == null || v.trim().isEmpty) ? 'Required' : null,
-                      ),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Required' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: specCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Specialization *',
+                      hintText: 'e.g. Cardiologist, General Physician',
                     ),
-                  ],
-                ),
-              ],
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Required' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: phoneCtrl,
+                          keyboardType: TextInputType.phone,
+                          decoration: const InputDecoration(
+                            labelText: 'Phone Number *',
+                            hintText: '+91 9876543210',
+                          ),
+                          validator: (v) => (v == null || v.trim().length < 6)
+                              ? 'Required'
+                              : null,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextFormField(
+                          controller: cityCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'City *',
+                            hintText: 'e.g. Jaipur',
+                          ),
+                          validator: (v) => (v == null || v.trim().isEmpty)
+                              ? 'Required'
+                              : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton.icon(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (!formKey.currentState!.validate()) return;
+                      setLocal(() => saving = true);
+                      try {
+                        await AdminApiClient.instance
+                            .post('/api/super-admin/doctors', {
+                          'doctorName': nameCtrl.text.trim(),
+                          'city': cityCtrl.text.trim(),
+                          'phone': phoneCtrl.text.trim(),
+                          'specialization': specCtrl.text.trim(),
+                        });
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setLocal(() => saving = false);
+                          TwToast.error(ctx, e.toString());
+                        }
+                      }
+                    },
+              icon: saving
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.person_add_alt_1_rounded, size: 17),
+              label: Text(saving ? 'Adding...' : 'Add Doctor'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              if (!formKey.currentState!.validate()) return;
-              try {
-                await AdminApiClient.instance.post('/api/super-admin/doctors', {
-                  'doctorName': nameCtrl.text.trim(),
-                  'city': cityCtrl.text.trim(),
-                  'phone': phoneCtrl.text.trim(),
-                  'specialization': specCtrl.text.trim(),
-                });
-                if (ctx.mounted) Navigator.pop(ctx, true);
-              } catch (e) {
-                if (ctx.mounted) {
-                  TwToast.error(ctx, e.toString());
-                }
-              }
-            },
-            child: const Text('Add Doctor'),
-          ),
-        ],
       ),
     );
 
