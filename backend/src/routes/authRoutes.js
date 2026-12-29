@@ -141,6 +141,7 @@ router.post('/login', async (req, res, next) => {
     const deadlineMs = safeUser.password_change_deadline
       ? new Date(safeUser.password_change_deadline).getTime()
       : null;
+    const access = pharmacy ? await repo.buildPharmacyAccessInfo(pharmacy) : null;
 
     return res.json({
       token,
@@ -148,6 +149,7 @@ router.post('/login', async (req, res, next) => {
       pharmacy: pharmacy
         ? { ...pharmacy, public_url: `https://${pharmacy.slug}.${env.appDomain}` }
         : null,
+      access,
       gates: {
         mustChangePassword: Boolean(safeUser.must_change_password),
         passwordDeadlineExpired: Boolean(safeUser.must_change_password && deadlineMs && Date.now() > deadlineMs),
@@ -167,12 +169,14 @@ router.get('/me', authenticate, async (req, res, next) => {
     const deadlineMs = req.user.password_change_deadline
       ? new Date(req.user.password_change_deadline).getTime()
       : null;
+    const access = pharmacy ? await repo.buildPharmacyAccessInfo(pharmacy) : null;
 
     return res.json({
       user: req.user,
       pharmacy: pharmacy
         ? { ...pharmacy, public_url: `https://${pharmacy.slug}.${env.appDomain}` }
         : null,
+      access,
       gates: {
         mustChangePassword: Boolean(req.user.must_change_password),
         passwordDeadlineExpired: Boolean(req.user.must_change_password && deadlineMs && Date.now() > deadlineMs),

@@ -37,6 +37,7 @@ class _PharmaHubOwnerAppState extends State<PharmaHubOwnerApp> {
   bool _showLogin = !kIsWeb; // Mobile APK opens straight to Login after animated splash
   Map<String, dynamic>? _user;
   Map<String, dynamic>? _pharmacy;
+  Map<String, dynamic>? _access;
   String? _legalPage;
   SolutionSpec? _activeSolution;
 
@@ -60,6 +61,7 @@ class _PharmaHubOwnerAppState extends State<PharmaHubOwnerApp> {
         if (user['role'] == 'owner') {
           _user = user;
           _pharmacy = res['pharmacy'] as Map<String, dynamic>?;
+          _access = res['access'] as Map<String, dynamic>?;
         } else {
           await OwnerApiClient.instance.setToken(null);
         }
@@ -111,6 +113,7 @@ class _PharmaHubOwnerAppState extends State<PharmaHubOwnerApp> {
             onLoginSuccess: (payload) => setState(() {
               _user = payload['user'] as Map<String, dynamic>;
               _pharmacy = payload['pharmacy'] as Map<String, dynamic>?;
+              _access = payload['access'] as Map<String, dynamic>?;
               _showLogin = false;
             }),
             onOpenLegal: (page) => setState(() => _legalPage = page),
@@ -136,6 +139,7 @@ class _PharmaHubOwnerAppState extends State<PharmaHubOwnerApp> {
         onLogout: () => setState(() {
           _user = null;
           _pharmacy = null;
+          _access = null;
           _showLogin = !kIsWeb;
         }),
       );
@@ -143,10 +147,13 @@ class _PharmaHubOwnerAppState extends State<PharmaHubOwnerApp> {
       home = OwnerShell(
         user: _user!,
         pharmacy: _pharmacy ?? {},
+        access: _access,
+        onAccessChanged: (a) => setState(() => _access = a),
         onPharmacyChanged: (p) => setState(() => _pharmacy = p),
         onLogout: () => setState(() {
           _user = null;
           _pharmacy = null;
+          _access = null;
           _showLogin = !kIsWeb;
         }),
       );

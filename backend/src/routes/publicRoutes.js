@@ -1,6 +1,12 @@
 const express = require('express');
 const { z } = require('zod');
 const env = require('../config/env');
+const { slugifyPharmacyName } = require('../config/crypto');
+const {
+  RESERVED_SUBDOMAINS,
+  STOREFRONT_TEMPLATES,
+  VALID_TEMPLATE_IDS,
+} = require('../config/featureRegistry');
 const { CACHE_TTL, cacheGet, cacheSet } = require('../config/redis');
 const repo = require('../db/repository');
 
@@ -27,6 +33,76 @@ router.get('/health', (_req, res) => {
     domain: env.appDomain,
     timestamp: new Date().toISOString(),
   });
+});
+
+// Check subdomain availability & premium pricing
+router.get('/subdomain/check', async (req, res, next) => {
+  try {
+    const slug = slugifyPharmacyName(String(req.query.slug || ''));
+    if (!slug || slug.length < 2) {
+      return res.status(400).json({ error: 'Enter at least 2 characters to check availability.' });
+    }
+    if (RESERVED_SUBDOMAINS.has(slug)) {
+      return res.json({
+        slug,
+        available: false,
+        reserved: true,
+        isPremium: false,
+        reason: 'This subdomain name is reserved by the platform.',
+      });
+    }
+    const existingPharmacy = await repo.getPharmacyBySlug(slug);
+    if (existingPharmacy) {
+      return res.json({
+        slug,
+        available: false,
+        reserved: false,
+        isPremium: Boolean(existingPharmacy.is_premium_slug),
+        reason: 'This subdomain is already taken by another pharmacy.',
+      });
+    }
+    const premiumEntry = await repo.getPremiumSubdomainBySlug(slug);
+    return res.json({
+      slug,
+      available: true,
+      reserved: false,
+      isPremium: Boolean(premiumEntry),
+      price: premiumEntry ? premiumEntry.price : 0,
+      billingCycle: premiumEntry ? premiumEntry.billing_cycle : 'FREE',
+      notes: premiumEntry?.notes || null,
+      fullDomain: `${slug}.${env.appDomain}`,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// List available premium subdomains
+router.get('/premium-subdomains', async (_req, res, next) => {
+  try {
+    const pool = await repo.listPremiumSubdomains();
+    const enriched = [];
+    for (const d of pool) {
+      const taken = await repo.getPharmacyBySlug(d.slug);
+      enriched.push({
+        id: d.id,
+        slug: d.slug,
+        fullDomain: `${d.slug}.${env.appDomain}`,
+        price: d.price,
+        billingCycle: d.billing_cycle,
+        notes: d.notes,
+        available: !taken,
+      });
+    }
+    return res.json({ domains: enriched });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Available storefront templates metadata
+router.get('/templates', (_req, res) => {
+  res.json({ templates: STOREFRONT_TEMPLATES });
 });
 
 // Public inquiry submission from landing page
@@ -77,6 +153,16 @@ async function handleReadOnlyStorefront(req, res, next) {
         });
       }
 
+      const access = await repo.buildPharmacyAccessInfo(pharmacy);
+      const hasWhatsappFeature = access.enabledFeatures.includes('whatsapp_button');
+      const hasPremiumTemplates = access.enabledFeatures.includes('premium_templates');
+      const requestedTemplate = String(pharmacy.storefront_template || 'classic_blue');
+      const templateMeta = STOREFRONT_TEMPLATES.find((t) => t.id === requestedTemplate);
+      const effectiveTemplate =
+        templateMeta && (!templateMeta.isPremium || hasPremiumTemplates)
+          ? templateMeta.id
+          : 'classic_blue';
+
       cachedPharmacyEntry = {
         pharmacyId: pharmacy.id,
         fallbackUpdatedAt: pharmacy.updated_at,
@@ -86,6 +172,9 @@ async function handleReadOnlyStorefront(req, res, next) {
           publicUrl: `https://${pharmacy.slug}.${env.appDomain}`,
           ownerName: pharmacy.owner_name,
           contactNo: pharmacy.contact_no,
+          whatsappNumber: hasWhatsappFeature ? pharmacy.whatsapp_number || null : null,
+          whatsappMessage: hasWhatsappFeature ? pharmacy.whatsapp_message || null : null,
+          storefrontTemplate: effectiveTemplate,
           address: pharmacy.address,
           city: pharmacy.city,
           state: pharmacy.state,
@@ -126,10 +215,16 @@ async function handleReadOnlyStorefront(req, res, next) {
       }
     }
 
+    const previewTpl = String(req.query.previewTemplate || '').trim();
+    const activeTpl = VALID_TEMPLATE_IDS.has(previewTpl)
+      ? previewTpl
+      : cachedPharmacyEntry.publicPharmacy.storefrontTemplate || 'classic_blue';
+
     return res.json({
       readOnly: true,
       pharmacy: {
         ...cachedPharmacyEntry.publicPharmacy,
+        storefrontTemplate: activeTpl,
         lastUpdatedAt: medicineBundle.lastUpdatedAt,
       },
       summary: medicineBundle.summary,

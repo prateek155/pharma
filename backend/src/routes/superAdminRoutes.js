@@ -1,6 +1,12 @@
 const express = require('express');
+const bcrypt = require('bcryptjs');
 const { z } = require('zod');
 const env = require('../config/env');
+const {
+  FEATURE_REGISTRY,
+  STOREFRONT_TEMPLATES,
+  VALID_TEMPLATE_IDS,
+} = require('../config/featureRegistry');
 const { getFirebaseServices } = require('../config/firebase');
 const { CACHE_TTL, cacheGet, cacheSet, cacheDel } = require('../config/redis');
 const repo = require('../db/repository');
@@ -22,6 +28,10 @@ const createPharmacySchema = z.object({
   state: z.string().min(2).max(100),
   email: z.string().trim().email('Please enter a valid owner email address.').max(160),
   password: z.string().min(6).max(128),
+  planCode: z.string().max(40).optional(),
+  planExpiresAt: z.string().optional().nullable(),
+  customSlug: z.string().max(80).optional().nullable(),
+  isPremiumSlug: z.boolean().optional(),
 });
 
 const subscriptionSchema = z.object({
@@ -193,6 +203,10 @@ router.post('/pharmacies', async (req, res, next) => {
       password: input.password,
       firebaseUid,
       createdBy: req.user.id,
+      planCode: input.planCode || 'starter_99',
+      planExpiresAt: input.planExpiresAt || null,
+      customSlug: input.customSlug || null,
+      isPremiumSlug: Boolean(input.isPremiumSlug),
     });
 
     await repo.logAudit({
@@ -228,7 +242,7 @@ router.post('/pharmacies/:id/subdomain', async (req, res, next) => {
     if (action === 'RELEASE') {
       if (!pharmacy.profile_completed) {
         return res.status(400).json({
-          error: 'Cannot release subdomain until the pharmacy owner completes their profile and uploads license documents.',
+          error: 'Cannot release subdomain until the pharmacy owner completes their profile and uploads the mandatory pharmacist photo.',
         });
       }
       const updated = await repo.setSubdomainStatus(pharmacy.id, 'ACTIVE', req.user.id);
@@ -274,6 +288,269 @@ router.post('/pharmacies/:id/subdomain', async (req, res, next) => {
     }
 
     return res.status(400).json({ error: 'Invalid action. Use RELEASE or SUSPEND.' });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Admin updates pharmacy plan & manual expiry date
+router.patch('/pharmacies/:id/plan', async (req, res, next) => {
+  try {
+    const planCode = String(req.body?.planCode || '').trim().toLowerCase();
+    const planExpiresAt = req.body?.planExpiresAt || null;
+    const plan = await repo.getPlanByCode(planCode);
+    if (!plan) return res.status(404).json({ error: 'Selected plan does not exist.' });
+
+    const updated = await repo.updatePharmacyPlan(req.params.id, { planCode: plan.code, planExpiresAt });
+    if (!updated) return res.status(404).json({ error: 'Pharmacy not found.' });
+
+    await cacheDel(`owner:profile:${updated.id}`);
+    await cacheDel(`public:pharmacy:${updated.slug}`);
+    await repo.logAudit({
+      pharmacyId: updated.id,
+      actorId: req.user.id,
+      actorRole: req.user.role,
+      actorName: req.user.full_name,
+      action: 'PHARMACY_PLAN_UPDATED',
+      entityType: 'pharmacy',
+      entityId: updated.id,
+      description: `Updated plan for "${updated.name}" to ${plan.name} (expires: ${updated.plan_expires_at || 'none'})`,
+      ipAddress: req.ip,
+    });
+    return res.json({
+      pharmacy: { ...updated, public_url: `https://${updated.slug}.${env.appDomain}` },
+      access: await repo.buildPharmacyAccessInfo(updated),
+      message: `Plan updated to ${plan.name}.`,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Admin updates pharmacy public website template anytime
+router.patch('/pharmacies/:id/template', async (req, res, next) => {
+  try {
+    const templateId = String(req.body?.templateId || '').trim();
+    if (!VALID_TEMPLATE_IDS.has(templateId)) {
+      return res.status(400).json({ error: 'Invalid storefront template ID.' });
+    }
+    const updated = await repo.updatePharmacyTemplate(req.params.id, templateId);
+    if (!updated) return res.status(404).json({ error: 'Pharmacy not found.' });
+
+    await cacheDel(`owner:profile:${updated.id}`);
+    await cacheDel(`public:pharmacy:${updated.slug}`);
+    await repo.logAudit({
+      pharmacyId: updated.id,
+      actorId: req.user.id,
+      actorRole: req.user.role,
+      actorName: req.user.full_name,
+      action: 'STOREFRONT_TEMPLATE_UPDATED',
+      entityType: 'pharmacy',
+      entityId: updated.id,
+      description: `Switched public website template for "${updated.name}" to "${templateId}"`,
+      ipAddress: req.ip,
+    });
+    return res.json({
+      pharmacy: { ...updated, public_url: `https://${updated.slug}.${env.appDomain}` },
+      message: `Storefront template changed to ${templateId}.`,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Admin assigns or changes pharmacy subdomain slug (e.g., premium domain)
+router.patch('/pharmacies/:id/slug', async (req, res, next) => {
+  try {
+    const newSlug = String(req.body?.slug || '').trim();
+    const isPremiumSlug = Boolean(req.body?.isPremiumSlug);
+    const result = await repo.updatePharmacySlug(req.params.id, newSlug, isPremiumSlug);
+    if (!result) return res.status(404).json({ error: 'Pharmacy not found.' });
+
+    await cacheDel(`owner:profile:${result.pharmacy.id}`);
+    await cacheDel(`public:pharmacy:${result.oldSlug}`);
+    await cacheDel(`public:medicines:${result.oldSlug}`);
+    await cacheDel(`public:pharmacy:${result.pharmacy.slug}`);
+    await cacheDel(`public:medicines:${result.pharmacy.slug}`);
+
+    await repo.logAudit({
+      pharmacyId: result.pharmacy.id,
+      actorId: req.user.id,
+      actorRole: req.user.role,
+      actorName: req.user.full_name,
+      action: 'SUBDOMAIN_SLUG_CHANGED',
+      entityType: 'pharmacy',
+      entityId: result.pharmacy.id,
+      description: `Changed subdomain for "${result.pharmacy.name}" from "${result.oldSlug}" to "${result.pharmacy.slug}"`,
+      ipAddress: req.ip,
+    });
+    return res.json({
+      pharmacy: { ...result.pharmacy, public_url: `https://${result.pharmacy.slug}.${env.appDomain}` },
+      message: `Subdomain updated to ${result.pharmacy.slug}.${env.appDomain}`,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Plans & Feature Access (Dynamic FEATURE_REGISTRY auto-exposes future features!)
+router.get('/plans', async (_req, res, next) => {
+  try {
+    const plans = await repo.listPlans();
+    return res.json({
+      plans,
+      featureRegistry: FEATURE_REGISTRY,
+      templates: STOREFRONT_TEMPLATES,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+const planUpdateSchema = z.object({
+  name: z.string().min(2).max(80),
+  price_monthly: z.coerce.number().min(0),
+  description: z.string().max(400).optional(),
+  features: z.array(z.string()).default([]),
+  sort_order: z.coerce.number().int().optional(),
+  adminPassword: z.string().min(1, 'Admin password is required to save plan changes.'),
+});
+
+async function verifyAdminPassword(userId, rawPassword) {
+  const fullAdmin = await repo.findUserById(userId);
+  if (!fullAdmin || fullAdmin.role !== 'super_admin') return false;
+  return bcrypt.compare(String(rawPassword || ''), fullAdmin.password_hash);
+}
+
+router.post('/plans', async (req, res, next) => {
+  try {
+    const code = String(req.body?.code || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+    if (!code || code.length < 2) {
+      return res.status(400).json({ error: 'Valid plan code (min 2 chars) is required.' });
+    }
+    const parsed = planUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid plan details.' });
+    }
+    const ok = await verifyAdminPassword(req.user.id, parsed.data.adminPassword);
+    if (!ok) {
+      return res.status(401).json({
+        code: 'INVALID_ADMIN_PASSWORD',
+        error: 'Incorrect Super Admin password. Plan changes were not saved.',
+      });
+    }
+    const saved = await repo.upsertPlan({ ...parsed.data, code }, req.user.id);
+    await cacheDel('owner:profile:*');
+    await cacheDel('public:pharmacy:*');
+    await repo.logAudit({
+      actorId: req.user.id,
+      actorRole: req.user.role,
+      actorName: req.user.full_name,
+      action: 'PLAN_CREATED',
+      entityType: 'plan',
+      entityId: saved.code,
+      description: `Created plan "${saved.name}" (₹${saved.price_monthly}/mo) with ${saved.features.length} features`,
+      ipAddress: req.ip,
+    });
+    return res.status(201).json({ plan: saved, message: `Plan "${saved.name}" saved.` });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.put('/plans/:code', async (req, res, next) => {
+  try {
+    const parsed = planUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid plan update.' });
+    }
+    const ok = await verifyAdminPassword(req.user.id, parsed.data.adminPassword);
+    if (!ok) {
+      return res.status(401).json({
+        code: 'INVALID_ADMIN_PASSWORD',
+        error: 'Incorrect Super Admin password. Plan changes were not saved.',
+      });
+    }
+    const saved = await repo.upsertPlan({ ...parsed.data, code: req.params.code }, req.user.id);
+    // Invalidate all owner profile & public pharmacy caches so every store gets updated features instantly
+    await cacheDel('owner:profile:*');
+    await cacheDel('public:pharmacy:*');
+    await repo.logAudit({
+      actorId: req.user.id,
+      actorRole: req.user.role,
+      actorName: req.user.full_name,
+      action: 'PLAN_FEATURES_UPDATED',
+      entityType: 'plan',
+      entityId: saved.code,
+      description: `Updated plan "${saved.name}" (₹${saved.price_monthly}/mo) — ${saved.features.length} enabled features`,
+      metadata: { features: saved.features },
+      ipAddress: req.ip,
+    });
+    return res.json({
+      plan: saved,
+      message: `Plan "${saved.name}" updated & applied across all pharmacies on this plan.`,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Premium Subdomains Pool (Admin CRUD — delete seeded 4 & add custom anytime)
+router.get('/premium-subdomains', async (_req, res, next) => {
+  try {
+    const list = await repo.listPremiumSubdomains();
+    const enriched = [];
+    for (const d of list) {
+      const assignedTo = await repo.getPharmacyBySlug(d.slug);
+      enriched.push({
+        ...d,
+        fullDomain: `${d.slug}.${env.appDomain}`,
+        assignedTo: assignedTo ? { id: assignedTo.id, name: assignedTo.name } : null,
+      });
+    }
+    return res.json({ domains: enriched });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/premium-subdomains', async (req, res, next) => {
+  try {
+    const created = await repo.createPremiumSubdomain(req.body || {}, req.user.id);
+    await repo.logAudit({
+      actorId: req.user.id,
+      actorRole: req.user.role,
+      actorName: req.user.full_name,
+      action: 'PREMIUM_DOMAIN_ADDED',
+      entityType: 'premium_subdomain',
+      entityId: created.id,
+      description: `Added premium domain "${created.slug}.${env.appDomain}" (₹${created.price} ${created.billing_cycle})`,
+      ipAddress: req.ip,
+    });
+    return res.status(201).json({
+      domain: { ...created, fullDomain: `${created.slug}.${env.appDomain}` },
+      message: `Premium domain "${created.slug}.${env.appDomain}" added.`,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete('/premium-subdomains/:id', async (req, res, next) => {
+  try {
+    const removed = await repo.deletePremiumSubdomain(req.params.id);
+    if (!removed) return res.status(404).json({ error: 'Premium domain not found.' });
+    await repo.logAudit({
+      actorId: req.user.id,
+      actorRole: req.user.role,
+      actorName: req.user.full_name,
+      action: 'PREMIUM_DOMAIN_DELETED',
+      entityType: 'premium_subdomain',
+      entityId: removed.id,
+      description: `Removed premium domain "${removed.slug}.${env.appDomain}"`,
+      ipAddress: req.ip,
+    });
+    return res.json({ message: `Removed "${removed.slug}.${env.appDomain}".` });
   } catch (err) {
     return next(err);
   }
@@ -406,6 +683,8 @@ router.get('/pharmacies/:id/details', async (req, res, next) => {
     return res.json({
       pharmacy: cachedProfile.pharmacy,
       owner: repo.sanitizeUser ? repo.sanitizeUser(owner) : owner,
+      access: await repo.buildPharmacyAccessInfo(cachedProfile.pharmacy),
+      templates: STOREFRONT_TEMPLATES,
       medicineStats: {
         totalMedicines: medicines.length,
         totalUnitsInStock: medicines.reduce((s, m) => s + Number(m.quantity || 0), 0),
@@ -644,6 +923,16 @@ router.post('/subscriptions', async (req, res, next) => {
     }
     const created = await repo.createSubscription(parsed.data, req.user.id);
     if (!created) return res.status(404).json({ error: 'Pharmacy not found.' });
+
+    if (req.body?.planCode || req.body?.planExpiresAt) {
+      await repo.updatePharmacyPlan(created.pharmacy_id, {
+        planCode: req.body?.planCode || created.plan_name,
+        planExpiresAt: req.body?.planExpiresAt || undefined,
+      });
+      await cacheDel(`owner:profile:${created.pharmacy_id}`);
+      const ph = await repo.getPharmacyById(created.pharmacy_id);
+      if (ph?.slug) await cacheDel(`public:pharmacy:${ph.slug}`);
+    }
 
     await repo.logAudit({
       pharmacyId: created.pharmacy_id,

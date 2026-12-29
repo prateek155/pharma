@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const env = require('../config/env');
 const { slugifyPharmacyName } = require('../config/crypto');
+const { DEFAULT_PLANS, INITIAL_PREMIUM_SUBDOMAINS } = require('../config/featureRegistry');
 
 function uuid() {
   return crypto.randomUUID();
@@ -58,14 +59,35 @@ function createMockStore() {
     daily_sales_entries: [],
     nightly_stock_sync_runs: [],
     notifications: [],
+    plans: DEFAULT_PLANS.map((p) => ({
+      ...p,
+      features: [...p.features],
+      is_active: true,
+      updated_by: null,
+      created_at: iso(),
+      updated_at: iso(),
+    })),
+    premium_subdomains: INITIAL_PREMIUM_SUBDOMAINS.map((d) => ({
+      id: uuid(),
+      ...d,
+      is_active: true,
+      created_by: superAdminId,
+      created_at: iso(),
+    })),
   };
 
-  function uniqueSlug(baseName) {
+  function uniqueSlug(baseName, cityName = '') {
     const base = slugifyPharmacyName(baseName) || 'pharmacy';
-    let slug = base;
+    if (!state.pharmacies.some((p) => p.slug === base)) return base;
+    const citySlug = slugifyPharmacyName(cityName || '');
+    const cityCandidate = citySlug ? `${base}-${citySlug}` : base;
+    if (citySlug && !state.pharmacies.some((p) => p.slug === cityCandidate)) {
+      return cityCandidate;
+    }
     let counter = 2;
+    let slug = `${cityCandidate}-${counter}`;
     while (state.pharmacies.some((p) => p.slug === slug)) {
-      slug = `${base}-${counter++}`;
+      slug = `${cityCandidate}-${++counter}`;
     }
     return slug;
   }

@@ -112,8 +112,22 @@ class _PharmaciesViewState extends State<PharmaciesView> {
     final stateCtrl = TextEditingController();
     final emailCtrl = TextEditingController();
     final passCtrl = TextEditingController();
+    final customSlugCtrl = TextEditingController();
     final formKey = GlobalKey<FormState>();
     bool creating = false;
+
+    // Fetch live plans from backend so Admin selects plan & sets manual expiry date on create
+    List<Map<String, dynamic>> plans = [];
+    try {
+      final pRes = await AdminApiClient.instance.get('/api/super-admin/plans');
+      plans = (pRes['plans'] as List<dynamic>? ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+    } catch (_) {}
+    String selectedPlanCode =
+        plans.isNotEmpty ? plans.first['code'].toString() : 'starter_99';
+    DateTime expiryDate = DateTime.now().add(const Duration(days: 30));
+    if (!mounted) return;
 
     final created = await showDialog<bool>(
       context: context,
@@ -172,6 +186,68 @@ class _PharmaciesViewState extends State<PharmaciesView> {
                       ),
                     ),
                     _field(passCtrl, 'Temporary Password * (min 6 chars)', 'Temp@123!'),
+                    if (plans.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: TwDropdown<String>(
+                          label: 'Subscription Plan *',
+                          value: selectedPlanCode,
+                          items: plans
+                              .map((pl) => DropdownMenuItem(
+                                    value: pl['code'].toString(),
+                                    child: Text(
+                                        '${pl['name']} (₹${pl['price_monthly']}/mo)'),
+                                  ))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) {
+                              setLocal(() => selectedPlanCode = v);
+                            }
+                          },
+                        ),
+                      ),
+                    ],
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () async {
+                          final picked = await showDatePicker(
+                            context: ctx,
+                            initialDate: expiryDate,
+                            firstDate: DateTime.now()
+                                .subtract(const Duration(days: 1)),
+                            lastDate:
+                                DateTime.now().add(const Duration(days: 1825)),
+                          );
+                          if (picked != null) {
+                            setLocal(() => expiryDate = picked);
+                          }
+                        },
+                        child: InputDecorator(
+                          decoration: const InputDecoration(
+                            labelText: 'Plan Expiry Date * (Admin Set)',
+                            suffixIcon: Icon(Icons.calendar_today_rounded,
+                                size: 17),
+                          ),
+                          child: Text(
+                            '${expiryDate.year.toString().padLeft(4, '0')}-${expiryDate.month.toString().padLeft(2, '0')}-${expiryDate.day.toString().padLeft(2, '0')}',
+                            style: const TextStyle(
+                                fontSize: 13.5, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: TextFormField(
+                        controller: customSlugCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Custom / Premium Subdomain (Optional)',
+                          hintText: 'Leave blank for auto city-safe slug',
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -197,6 +273,10 @@ class _PharmaciesViewState extends State<PharmaciesView> {
                           'state': stateCtrl.text.trim(),
                           'email': emailCtrl.text.trim().toLowerCase(),
                           'password': passCtrl.text,
+                          'planCode': selectedPlanCode,
+                          'planExpiresAt': expiryDate.toIso8601String(),
+                          if (customSlugCtrl.text.trim().isNotEmpty)
+                            'customSlug': customSlugCtrl.text.trim(),
                         });
                         if (ctx.mounted) Navigator.pop(ctx, true);
                       } catch (e) {

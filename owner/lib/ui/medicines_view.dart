@@ -48,7 +48,8 @@ String _classifyType(Map<String, dynamic> m) {
 }
 
 class MedicinesView extends StatefulWidget {
-  const MedicinesView({super.key});
+  const MedicinesView({super.key, this.canBulkImport = true});
+  final bool canBulkImport;
   @override
   State<MedicinesView> createState() => _MedicinesViewState();
 }
@@ -490,11 +491,12 @@ class _MedicinesViewState extends State<MedicinesView> {
             Wrap(
               spacing: 10,
               children: [
-                OutlinedButton.icon(
-                  onPressed: _openBulkImportDialog,
-                  icon: const Icon(Icons.upload_file_rounded, size: 17),
-                  label: const Text('Bulk Import'),
-                ),
+                if (widget.canBulkImport)
+                  OutlinedButton.icon(
+                    onPressed: _openBulkImportDialog,
+                    icon: const Icon(Icons.upload_file_rounded, size: 17),
+                    label: const Text('Bulk Import'),
+                  ),
                 ElevatedButton.icon(
                   onPressed: () => _openEditor(),
                   icon: const Icon(Icons.add_rounded, size: 18),

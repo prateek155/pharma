@@ -7,6 +7,7 @@ import 'core_admin_tables.dart';
 import 'dashboard_view.dart';
 import 'extra_admin_views.dart';
 import 'pharmacies_view.dart';
+import 'plans_domains_view.dart';
 
 class SuperAdminShell extends StatefulWidget {
   const SuperAdminShell({
@@ -34,6 +35,7 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
     _NavItem('Audit Logs', Icons.policy_outlined),
     _NavItem('Update History', Icons.history_rounded),
     _NavItem('Subscriptions', Icons.account_balance_wallet_outlined),
+    _NavItem('Plans & Domains', Icons.workspace_premium_outlined),
     _NavItem('Inquiries', Icons.mark_email_unread_outlined),
     _NavItem('Notifications', Icons.notifications_outlined),
     _NavItem('Chat Support', Icons.chat_bubble_outline_rounded),
@@ -61,16 +63,18 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
       case 5:
         return const SubscriptionsView();
       case 6:
-        return const InquiriesView();
+        return const PlansAndDomainsView();
       case 7:
-        return const NotificationControlView();
+        return const InquiriesView();
       case 8:
-        return const AdminChatView();
+        return const NotificationControlView();
       case 9:
-        return const DoctorsView();
+        return const AdminChatView();
       case 10:
-        return const ExpiryManagementView();
+        return const DoctorsView();
       case 11:
+        return const ExpiryManagementView();
+      case 12:
         return const ReportsAnalyticsView();
       default:
         return SettingsView(user: widget.user);
@@ -288,13 +292,13 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
           _TopIconButton(
             icon: Icons.notifications_none_rounded,
             tooltip: 'Notifications',
-            onTap: () => setState(() => _index = 7),
+            onTap: () => setState(() => _index = 8),
           ),
           const SizedBox(width: 10),
           _TopIconButton(
             icon: Icons.chat_bubble_outline_rounded,
             tooltip: 'Chat Support',
-            onTap: () => setState(() => _index = 8),
+            onTap: () => setState(() => _index = 9),
           ),
           const SizedBox(width: 12),
           _AttachedAccountMenu(
@@ -302,7 +306,7 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
             name: adminName,
             role: 'Super Admin',
             initials: initials.isEmpty ? 'PA' : initials,
-            onProfile: () => setState(() => _index = 12),
+            onProfile: () => setState(() => _index = 13),
             onLogout: () async {
               await AdminApiClient.instance.setToken(null);
               widget.onLogout();

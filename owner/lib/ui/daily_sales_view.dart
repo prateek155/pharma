@@ -10,8 +10,13 @@ import 'billing_view.dart';
 import 'sales_receipt_dialog.dart';
 
 class DailySalesView extends StatefulWidget {
-  const DailySalesView({super.key, this.pharmacy = const {}});
+  const DailySalesView({
+    super.key,
+    this.pharmacy = const {},
+    this.canPrintPdf = true,
+  });
   final Map<String, dynamic> pharmacy;
+  final bool canPrintPdf;
 
   @override
   State<DailySalesView> createState() => _DailySalesViewState();
@@ -1022,13 +1027,14 @@ class _DailySalesViewState extends State<DailySalesView> {
                                     : () => setState(() => _draft.clear()),
                                 child: const Text('Clear'),
                               ),
-                              OutlinedButton.icon(
-                                onPressed: _saving
-                                    ? null
-                                    : () => _saveDraftBill(autoPrint: true),
-                                icon: const Icon(Icons.print_rounded, size: 16),
-                                label: const Text('Save & Print'),
-                              ),
+                              if (widget.canPrintPdf)
+                                OutlinedButton.icon(
+                                  onPressed: _saving
+                                      ? null
+                                      : () => _saveDraftBill(autoPrint: true),
+                                  icon: const Icon(Icons.print_rounded, size: 16),
+                                  label: const Text('Save & Print'),
+                                ),
                               ElevatedButton.icon(
                                 onPressed: _saving
                                     ? null
@@ -1058,14 +1064,16 @@ class _DailySalesViewState extends State<DailySalesView> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    OutlinedButton.icon(
-                      onPressed: _saving
-                          ? null
-                          : () => _saveDraftBill(autoPrint: true),
-                      icon: const Icon(Icons.print_rounded, size: 16),
-                      label: const Text('Save & Print Bill'),
-                    ),
-                    const SizedBox(width: 8),
+                    if (widget.canPrintPdf) ...[
+                      OutlinedButton.icon(
+                        onPressed: _saving
+                            ? null
+                            : () => _saveDraftBill(autoPrint: true),
+                        icon: const Icon(Icons.print_rounded, size: 16),
+                        label: const Text('Save & Print Bill'),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                     ElevatedButton.icon(
                       onPressed: _saving
                           ? null
@@ -1541,16 +1549,17 @@ class _DailySalesViewState extends State<DailySalesView> {
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            IconButton(
-                              tooltip: 'Print Full Bill',
-                              icon: const Icon(Icons.print_rounded,
-                                  size: 18, color: TwColors.indigo700),
-                              onPressed: () => showSalesReceiptDialog(
-                                context,
-                                pharmacy: phData,
-                                bill: b,
+                            if (widget.canPrintPdf)
+                              IconButton(
+                                tooltip: 'Print Full Bill',
+                                icon: const Icon(Icons.print_rounded,
+                                    size: 18, color: TwColors.indigo700),
+                                onPressed: () => showSalesReceiptDialog(
+                                  context,
+                                  pharmacy: phData,
+                                  bill: b,
+                                ),
                               ),
-                            ),
                             IconButton(
                               tooltip: 'View / Edit Items',
                               icon: const Icon(Icons.visibility_outlined,

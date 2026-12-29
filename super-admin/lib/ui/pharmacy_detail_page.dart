@@ -216,9 +216,196 @@ class _PharmacyDetailPageState extends State<PharmacyDetailPage> {
     );
   }
 
+  Future<void> _openEditPlanDialog(Map<String, dynamic> access) async {
+    List<Map<String, dynamic>> plans = [];
+    try {
+      final res = await AdminApiClient.instance.get('/api/super-admin/plans');
+      plans = (res['plans'] as List<dynamic>? ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+    } catch (e) {
+      if (mounted) TwToast.error(context, e.toString());
+      return;
+    }
+    if (!mounted || plans.isEmpty) return;
+
+    String selected = access['planCode']?.toString() ?? plans.first['code'].toString();
+    if (!plans.any((pl) => pl['code'] == selected)) {
+      selected = plans.first['code'].toString();
+    }
+    final existingExp = access['planExpiresAt']?.toString();
+    DateTime expDate = (existingExp != null ? DateTime.tryParse(existingExp) : null) ??
+        DateTime.now().add(const Duration(days: 30));
+    bool saving = false;
+
+    final updated = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Change Plan & Expiry Date'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TwDropdown<String>(
+                  label: 'Plan',
+                  value: selected,
+                  items: plans
+                      .map((pl) => DropdownMenuItem(
+                            value: pl['code'].toString(),
+                            child: Text('${pl['name']} (₹${pl['price_monthly']}/mo)'),
+                          ))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setLocal(() => selected = v);
+                  },
+                ),
+                const SizedBox(height: 12),
+                InkWell(
+                  onTap: () async {
+                    final picked = await showDatePicker(
+                      context: ctx,
+                      initialDate: expDate,
+                      firstDate: DateTime.now().subtract(const Duration(days: 365)),
+                      lastDate: DateTime.now().add(const Duration(days: 1825)),
+                    );
+                    if (picked != null) setLocal(() => expDate = picked);
+                  },
+                  child: InputDecorator(
+                    decoration: const InputDecoration(
+                      labelText: 'Expiry Date (Valid Until)',
+                      suffixIcon: Icon(Icons.calendar_today_rounded, size: 17),
+                    ),
+                    child: Text(
+                      DateFormat('yyyy-MM-dd').format(expDate),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setLocal(() => saving = true);
+                      try {
+                        final res = await AdminApiClient.instance.patch(
+                          '/api/super-admin/pharmacies/${widget.pharmacyId}/plan',
+                          {
+                            'planCode': selected,
+                            'planExpiresAt': expDate.toIso8601String(),
+                          },
+                        );
+                        if (ctx.mounted) {
+                          Navigator.pop(ctx, true);
+                        }
+                        if (mounted) {
+                          TwToast.success(context,
+                              res['message']?.toString() ?? 'Plan updated');
+                        }
+                      } catch (e) {
+                        setLocal(() => saving = false);
+                        if (ctx.mounted) TwToast.error(ctx, e.toString());
+                      }
+                    },
+              child: Text(saving ? 'Saving...' : 'Save Plan'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (updated == true) _load();
+  }
+
+  Future<void> _openChangeSlugDialog(String currentSlug) async {
+    final slugCtrl = TextEditingController(text: currentSlug);
+    bool isPremium = false;
+    bool saving = false;
+
+    final updated = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Assign / Change Subdomain'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: slugCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'New Subdomain Slug *',
+                    hintText: 'e.g. care or gupta-jaipur',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: isPremium,
+                  title: const Text('Mark as Premium Subdomain',
+                      style: TextStyle(fontSize: 13)),
+                  onChanged: (v) => setLocal(() => isPremium = v == true),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setLocal(() => saving = true);
+                      try {
+                        final res = await AdminApiClient.instance.patch(
+                          '/api/super-admin/pharmacies/${widget.pharmacyId}/slug',
+                          {
+                            'slug': slugCtrl.text.trim(),
+                            'isPremiumSlug': isPremium,
+                          },
+                        );
+                        if (ctx.mounted) {
+                          Navigator.pop(ctx, true);
+                        }
+                        if (mounted) {
+                          TwToast.success(context,
+                              res['message']?.toString() ?? 'Subdomain updated');
+                        }
+                      } catch (e) {
+                        setLocal(() => saving = false);
+                        if (ctx.mounted) TwToast.error(ctx, e.toString());
+                      }
+                    },
+              child: Text(saving ? 'Saving...' : 'Update Subdomain'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (updated == true) _load();
+  }
+
   Widget _buildContent(DateFormat df) {
     final p = _data!['pharmacy'] as Map<String, dynamic>? ?? {};
     final owner = _data!['owner'] as Map<String, dynamic>? ?? {};
+    final access = _data!['access'] as Map<String, dynamic>? ?? {};
+    final templates = (_data!['templates'] as List<dynamic>? ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
     final stats = _data!['medicineStats'] as Map<String, dynamic>? ?? {};
     final history = _data!['weeklyHistory'] as List<dynamic>? ?? [];
     final medicines = _data!['medicines'] as List<dynamic>? ?? [];
@@ -226,6 +413,8 @@ class _PharmacyDetailPageState extends State<PharmacyDetailPage> {
     final notifs = _data!['notifications'] as List<dynamic>? ?? [];
     final subStatus = p['subdomain_status']?.toString() ?? 'PENDING';
     final slug = p['slug']?.toString() ?? '';
+    final activeTpl = p['storefront_template']?.toString() ?? 'classic_blue';
+    final expRaw = access['planExpiresAt']?.toString();
 
     final infoRows = [
       ['Pharmacy Name', p['name']],
@@ -238,6 +427,12 @@ class _PharmacyDetailPageState extends State<PharmacyDetailPage> {
       ['Shop Reg. No.', p['shop_registration_no'] ?? 'Pending'],
       ['Drug License No.', p['license_no'] ?? 'Pending'],
       ['Subdomain', '$slug.pharmahub.in ($subStatus)'],
+      ['Public WhatsApp', p['whatsapp_number'] ?? 'Not set'],
+      [
+        'Active Plan & Expiry',
+        '${access['planName'] ?? p['plan_code'] ?? 'Starter'} (${expRaw != null && expRaw.length >= 10 ? expRaw.substring(0, 10) : 'Not set'})'
+      ],
+      ['Website Template', activeTpl],
       [
         'Password Gate',
         owner['must_change_password'] == true
@@ -245,8 +440,14 @@ class _PharmacyDetailPageState extends State<PharmacyDetailPage> {
             : 'Updated'
       ],
       [
-        'License Doc (Encrypted .webp)',
-        p['license_doc_id'] != null ? 'Uploaded (${p['license_doc_id']})' : 'Pending'
+        'Pharmacist Photo (Required)',
+        p['pharmacist_photo_doc_id'] != null
+            ? 'Uploaded (${p['pharmacist_photo_doc_id']})'
+            : 'Pending'
+      ],
+      [
+        'License Doc (Optional)',
+        p['license_doc_id'] != null ? 'Uploaded (${p['license_doc_id']})' : 'Not uploaded'
       ],
     ];
 
@@ -381,7 +582,56 @@ class _PharmacyDetailPageState extends State<PharmacyDetailPage> {
                               ],
                             ),
                           ))
-                      .toList(),
+                    .toList(),
+                ),
+                const Divider(height: 24),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (templates.isNotEmpty)
+                      SizedBox(
+                        width: 240,
+                        child: TwDropdown<String>(
+                          label: 'Override Public Website Template',
+                          value: templates.any((t) => t['id'] == activeTpl)
+                              ? activeTpl
+                              : templates.first['id'].toString(),
+                          items: templates
+                              .map((t) => DropdownMenuItem(
+                                    value: t['id'].toString(),
+                                    child: Text(t['name'].toString()),
+                                  ))
+                              .toList(),
+                          onChanged: (tplId) async {
+                            if (tplId == null || tplId == activeTpl) return;
+                            try {
+                              final res = await AdminApiClient.instance.patch(
+                                '/api/super-admin/pharmacies/${widget.pharmacyId}/template',
+                                {'templateId': tplId},
+                              );
+                              if (!mounted) return;
+                              TwToast.success(context,
+                                  res['message']?.toString() ?? 'Template updated');
+                              _load();
+                            } catch (e) {
+                              if (mounted) TwToast.error(context, e.toString());
+                            }
+                          },
+                        ),
+                      ),
+                    OutlinedButton.icon(
+                      onPressed: () => _openEditPlanDialog(access),
+                      icon: const Icon(Icons.workspace_premium_outlined, size: 16),
+                      label: const Text('Change Plan & Expiry'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _openChangeSlugDialog(slug),
+                      icon: const Icon(Icons.language_rounded, size: 16),
+                      label: const Text('Change Subdomain'),
+                    ),
+                  ],
                 ),
               ],
             ),

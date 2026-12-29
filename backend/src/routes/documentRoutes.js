@@ -23,7 +23,14 @@ const upload = multer({
   },
 });
 
-const ALLOWED_CATEGORIES = new Set(['license', 'shop_registration', 'shop_photo', 'gst_certificate', 'other']);
+const ALLOWED_CATEGORIES = new Set([
+  'license',
+  'shop_registration',
+  'shop_photo',
+  'pharmacist_photo',
+  'gst_certificate',
+  'other',
+]);
 
 /**
  * Upload an image document -> converted to .webp -> encrypted with AES-256-GCM + HKDF
@@ -51,8 +58,11 @@ router.post('/upload', authenticate, requirePasswordUpdated, upload.single('file
 
     const record = await repo.saveDocumentRecord(stored);
 
-    // Link license / shop photo automatically to pharmacy profile
-    if (category === 'license') {
+    // Link pharmacist photo (compulsory) / license & shop photo (optional) to pharmacy profile
+    if (category === 'pharmacist_photo') {
+      await repo.updatePharmacyProfile(pharmacyId, { pharmacist_photo_doc_id: record.id });
+      await cacheDel(`owner:profile:${pharmacyId}`);
+    } else if (category === 'license') {
       await repo.updatePharmacyProfile(pharmacyId, { license_doc_id: record.id });
       await cacheDel(`owner:profile:${pharmacyId}`);
     } else if (category === 'shop_photo') {

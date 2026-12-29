@@ -3,6 +3,11 @@ const crypto = require('crypto');
 const env = require('../config/env');
 const { getPool, query, withTransaction } = require('../config/neon');
 const { slugifyPharmacyName } = require('../config/crypto');
+const {
+  DEFAULT_PLANS,
+  VALID_TEMPLATE_IDS,
+  sanitizeFeatureList,
+} = require('../config/featureRegistry');
 const { getISOWeekInfo, getWeeksInMonth } = require('../services/weekUtils');
 const { createMockStore } = require('./mockStore');
 
@@ -436,11 +441,18 @@ async function createPharmacyWithOwner({
   password,
   firebaseUid = null,
   createdBy = null,
+  planCode = 'starter_99',
+  planExpiresAt = null,
+  customSlug = null,
+  isPremiumSlug = false,
 }) {
   const passwordHash = await bcrypt.hash(password, 12);
   const normalizedEmail = String(email || loginId || '').trim().toLowerCase();
   const normalizedLogin = normalizedEmail;
   const deadline = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  const cleanPlanCode = String(planCode || 'starter_99').trim().toLowerCase();
+  const defaultExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  const resolvedExpiry = planExpiresAt ? new Date(planExpiresAt).toISOString() : defaultExpiry;
 
   if (useMock()) {
     const { state, uuid, uniqueSlug } = getMock();
@@ -455,10 +467,16 @@ async function createPharmacyWithOwner({
       err.statusCode = 409;
       throw err;
     }
+    const desiredSlug = customSlug ? slugifyPharmacyName(customSlug) : null;
+    if (desiredSlug && state.pharmacies.some((p) => p.slug === desiredSlug)) {
+      const err = new Error(`Subdomain "${desiredSlug}" is already taken.`);
+      err.statusCode = 409;
+      throw err;
+    }
     const pharmacy = {
       id: uuid(),
       name: name.trim(),
-      slug: uniqueSlug(name),
+      slug: desiredSlug || uniqueSlug(name, city),
       owner_name: ownerName.trim(),
       contact_no: contactNo.trim(),
       email: normalizedEmail,
@@ -470,6 +488,13 @@ async function createPharmacyWithOwner({
       license_no: null,
       license_doc_id: null,
       shop_photo_doc_id: null,
+      pharmacist_photo_doc_id: null,
+      whatsapp_number: null,
+      whatsapp_message: null,
+      storefront_template: 'classic_blue',
+      plan_code: cleanPlanCode,
+      plan_expires_at: resolvedExpiry,
+      is_premium_slug: Boolean(isPremiumSlug),
       app_notifications_enabled: true,
       whatsapp_notifications_enabled: false,
       profile_completed: false,
@@ -506,21 +531,60 @@ async function createPharmacyWithOwner({
   }
 
   return withTransaction(async (client) => {
-    const baseSlug = slugifyPharmacyName(name) || 'pharmacy';
-    let slug = baseSlug;
-    let counter = 2;
-    // Ensure unique slug
-    while (true) {
-      const check = await client.query('SELECT 1 FROM pharmacies WHERE slug = $1 LIMIT 1', [slug]);
-      if (check.rowCount === 0) break;
-      slug = `${baseSlug}-${counter++}`;
+    let slug = null;
+    if (customSlug) {
+      const cleaned = slugifyPharmacyName(customSlug);
+      const exists = await client.query('SELECT 1 FROM pharmacies WHERE slug = $1 LIMIT 1', [cleaned]);
+      if (exists.rowCount > 0) {
+        const err = new Error(`Subdomain "${cleaned}" is already taken.`);
+        err.statusCode = 409;
+        throw err;
+      }
+      slug = cleaned;
+    } else {
+      const baseSlug = slugifyPharmacyName(name) || 'pharmacy';
+      const checkBase = await client.query('SELECT 1 FROM pharmacies WHERE slug = $1 LIMIT 1', [baseSlug]);
+      if (checkBase.rowCount === 0) {
+        slug = baseSlug;
+      } else {
+        const citySlug = slugifyPharmacyName(city || '');
+        const cityCandidate = citySlug ? `${baseSlug}-${citySlug}` : baseSlug;
+        const checkCity = citySlug
+          ? await client.query('SELECT 1 FROM pharmacies WHERE slug = $1 LIMIT 1', [cityCandidate])
+          : { rowCount: 1 };
+        if (citySlug && checkCity.rowCount === 0) {
+          slug = cityCandidate;
+        } else {
+          let counter = 2;
+          while (true) {
+            const candidate = `${cityCandidate}-${counter++}`;
+            const check = await client.query('SELECT 1 FROM pharmacies WHERE slug = $1 LIMIT 1', [candidate]);
+            if (check.rowCount === 0) {
+              slug = candidate;
+              break;
+            }
+          }
+        }
+      }
     }
 
     const pharmaRes = await client.query(
-      `INSERT INTO pharmacies (name, slug, owner_name, contact_no, email, city, state, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+      `INSERT INTO pharmacies (name, slug, owner_name, contact_no, email, city, state, created_by, plan_code, plan_expires_at, is_premium_slug)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
        RETURNING *`,
-      [name.trim(), slug, ownerName.trim(), contactNo.trim(), normalizedEmail, city.trim(), stateName.trim(), createdBy]
+      [
+        name.trim(),
+        slug,
+        ownerName.trim(),
+        contactNo.trim(),
+        normalizedEmail,
+        city.trim(),
+        stateName.trim(),
+        createdBy,
+        cleanPlanCode,
+        resolvedExpiry,
+        Boolean(isPremiumSlug),
+      ]
     );
     const pharmacy = pharmaRes.rows[0];
 
@@ -676,10 +740,10 @@ async function getPharmacyBySlug(slug) {
 }
 
 async function updatePharmacyProfile(pharmacyId, data) {
-  const isComplete =
-    Boolean(data.email && String(data.email).trim()) &&
-    Boolean(data.license_no && String(data.license_no).trim()) &&
-    Boolean(data.shop_registration_no && String(data.shop_registration_no).trim());
+  const safeTemplate =
+    data.storefront_template && VALID_TEMPLATE_IDS.has(data.storefront_template)
+      ? data.storefront_template
+      : undefined;
 
   if (useMock()) {
     const p = getMock().state.pharmacies.find((x) => x.id === pharmacyId);
@@ -691,6 +755,10 @@ async function updatePharmacyProfile(pharmacyId, data) {
     if (data.license_no !== undefined) p.license_no = data.license_no;
     if (data.license_doc_id !== undefined) p.license_doc_id = data.license_doc_id;
     if (data.shop_photo_doc_id !== undefined) p.shop_photo_doc_id = data.shop_photo_doc_id;
+    if (data.pharmacist_photo_doc_id !== undefined) p.pharmacist_photo_doc_id = data.pharmacist_photo_doc_id;
+    if (data.whatsapp_number !== undefined) p.whatsapp_number = data.whatsapp_number || null;
+    if (data.whatsapp_message !== undefined) p.whatsapp_message = data.whatsapp_message || null;
+    if (safeTemplate !== undefined) p.storefront_template = safeTemplate;
     if (data.app_notifications_enabled !== undefined) {
       p.app_notifications_enabled = Boolean(data.app_notifications_enabled);
     }
@@ -698,11 +766,12 @@ async function updatePharmacyProfile(pharmacyId, data) {
       p.whatsapp_notifications_enabled = Boolean(data.whatsapp_notifications_enabled);
     }
 
+    // Pharmacist photo is COMPULSORY; License & Registration docs are optional.
     const ready =
-      Boolean(p.email) &&
-      Boolean(p.license_no) &&
-      Boolean(p.shop_registration_no) &&
-      Boolean(p.license_doc_id);
+      Boolean(p.email && String(p.email).trim()) &&
+      Boolean(p.license_no && String(p.license_no).trim()) &&
+      Boolean(p.shop_registration_no && String(p.shop_registration_no).trim()) &&
+      Boolean(p.pharmacist_photo_doc_id);
 
     if (ready && !p.profile_completed) {
       p.profile_completed = true;
@@ -729,6 +798,10 @@ async function updatePharmacyProfile(pharmacyId, data) {
     license_no: data.license_no ?? existing.license_no,
     license_doc_id: data.license_doc_id ?? existing.license_doc_id,
     shop_photo_doc_id: data.shop_photo_doc_id ?? existing.shop_photo_doc_id,
+    pharmacist_photo_doc_id: data.pharmacist_photo_doc_id ?? existing.pharmacist_photo_doc_id,
+    whatsapp_number: data.whatsapp_number !== undefined ? data.whatsapp_number || null : existing.whatsapp_number,
+    whatsapp_message: data.whatsapp_message !== undefined ? data.whatsapp_message || null : existing.whatsapp_message,
+    storefront_template: safeTemplate ?? existing.storefront_template ?? 'classic_blue',
     app_notifications_enabled:
       data.app_notifications_enabled !== undefined
         ? Boolean(data.app_notifications_enabled)
@@ -738,11 +811,12 @@ async function updatePharmacyProfile(pharmacyId, data) {
         ? Boolean(data.whatsapp_notifications_enabled)
         : existing.whatsapp_notifications_enabled,
   };
+  // Pharmacist photo is COMPULSORY; License & Registration docs are optional.
   const ready =
-    Boolean(merged.email) &&
-    Boolean(merged.license_no) &&
-    Boolean(merged.shop_registration_no) &&
-    Boolean(merged.license_doc_id);
+    Boolean(merged.email && String(merged.email).trim()) &&
+    Boolean(merged.license_no && String(merged.license_no).trim()) &&
+    Boolean(merged.shop_registration_no && String(merged.shop_registration_no).trim()) &&
+    Boolean(merged.pharmacist_photo_doc_id);
   const nextSubdomainStatus =
     ready && existing.subdomain_status === 'PENDING' ? 'READY' : existing.subdomain_status;
 
@@ -755,13 +829,17 @@ async function updatePharmacyProfile(pharmacyId, data) {
             license_no = $5,
             license_doc_id = $6,
             shop_photo_doc_id = $7,
-            app_notifications_enabled = $8,
-            whatsapp_notifications_enabled = $9,
-            profile_completed = $10,
-            profile_completed_at = CASE WHEN $10 = TRUE AND profile_completed_at IS NULL THEN NOW() ELSE profile_completed_at END,
-            subdomain_status = $11,
+            pharmacist_photo_doc_id = $8,
+            whatsapp_number = $9,
+            whatsapp_message = $10,
+            storefront_template = $11,
+            app_notifications_enabled = $12,
+            whatsapp_notifications_enabled = $13,
+            profile_completed = $14,
+            profile_completed_at = CASE WHEN $14 = TRUE AND profile_completed_at IS NULL THEN NOW() ELSE profile_completed_at END,
+            subdomain_status = $15,
             updated_at = NOW()
-      WHERE id = $12
+      WHERE id = $16
       RETURNING *`,
     [
       merged.email,
@@ -771,9 +849,13 @@ async function updatePharmacyProfile(pharmacyId, data) {
       merged.license_no,
       merged.license_doc_id,
       merged.shop_photo_doc_id,
+      merged.pharmacist_photo_doc_id,
+      merged.whatsapp_number,
+      merged.whatsapp_message,
+      merged.storefront_template,
       merged.app_notifications_enabled,
       merged.whatsapp_notifications_enabled,
-      ready || isComplete,
+      ready,
       nextSubdomainStatus,
       pharmacyId,
     ]
@@ -3383,6 +3465,308 @@ async function syncPendingDailySales({
   });
 }
 
+// ============================================================================
+// PLANS & FEATURE ACCESS (Admin-Configurable with Password Verification)
+// ============================================================================
+function normalizePlanRow(row) {
+  if (!row) return null;
+  let features = row.features;
+  if (typeof features === 'string') {
+    try {
+      features = JSON.parse(features);
+    } catch (_) {
+      features = [];
+    }
+  }
+  return {
+    code: row.code,
+    name: row.name,
+    price_monthly: Number(row.price_monthly || 0),
+    description: row.description || '',
+    features: Array.isArray(features) ? features : [],
+    sort_order: Number(row.sort_order || 0),
+    is_active: row.is_active !== false,
+    updated_at: row.updated_at || null,
+  };
+}
+
+async function listPlans() {
+  if (useMock()) {
+    return [...getMock().state.plans]
+      .sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0))
+      .map(normalizePlanRow);
+  }
+  const res = await query('SELECT * FROM plans ORDER BY sort_order ASC, price_monthly ASC');
+  return res.rows.map(normalizePlanRow);
+}
+
+async function getPlanByCode(code) {
+  const clean = String(code || '').trim().toLowerCase();
+  if (!clean) return null;
+  if (useMock()) {
+    const found = getMock().state.plans.find((p) => p.code.toLowerCase() === clean);
+    return normalizePlanRow(found || null);
+  }
+  const res = await query('SELECT * FROM plans WHERE LOWER(code) = $1 LIMIT 1', [clean]);
+  return normalizePlanRow(res.rows[0] || null);
+}
+
+async function upsertPlan(data, adminId = null) {
+  const code = String(data.code || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '_');
+  const features = sanitizeFeatureList(data.features || []);
+  const name = String(data.name || code).trim();
+  const priceMonthly = Math.max(0, Number(data.price_monthly || 0));
+  const description = String(data.description || '').trim();
+  const sortOrder = Number(data.sort_order ?? 10);
+
+  if (useMock()) {
+    const { state } = getMock();
+    const existing = state.plans.find((p) => p.code === code);
+    if (existing) {
+      existing.name = name;
+      existing.price_monthly = priceMonthly;
+      existing.description = description;
+      existing.features = features;
+      existing.sort_order = sortOrder;
+      existing.updated_by = adminId;
+      existing.updated_at = new Date().toISOString();
+      return normalizePlanRow(existing);
+    }
+    const created = {
+      code,
+      name,
+      price_monthly: priceMonthly,
+      description,
+      features,
+      sort_order: sortOrder,
+      is_active: true,
+      updated_by: adminId,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    state.plans.push(created);
+    return normalizePlanRow(created);
+  }
+
+  const res = await query(
+    `INSERT INTO plans (code, name, price_monthly, description, features, sort_order, is_active, updated_by, updated_at)
+     VALUES ($1,$2,$3,$4,$5::jsonb,$6,TRUE,$7,NOW())
+     ON CONFLICT (code) DO UPDATE
+       SET name = EXCLUDED.name,
+           price_monthly = EXCLUDED.price_monthly,
+           description = EXCLUDED.description,
+           features = EXCLUDED.features,
+           sort_order = EXCLUDED.sort_order,
+           updated_by = EXCLUDED.updated_by,
+           updated_at = NOW()
+     RETURNING *`,
+    [code, name, priceMonthly, description, JSON.stringify(features), sortOrder, adminId]
+  );
+  return normalizePlanRow(res.rows[0]);
+}
+
+async function buildPharmacyAccessInfo(pharmacy) {
+  if (!pharmacy) {
+    return {
+      planCode: null,
+      planName: null,
+      planPrice: 0,
+      planExpiresAt: null,
+      planExpired: false,
+      enabledFeatures: [],
+    };
+  }
+  const planCode = String(pharmacy.plan_code || 'starter_99').toLowerCase();
+  const plan =
+    (await getPlanByCode(planCode)) ||
+    normalizePlanRow(DEFAULT_PLANS.find((p) => p.code === planCode) || DEFAULT_PLANS[0]);
+  const expiresAt = pharmacy.plan_expires_at || null;
+  const planExpired = expiresAt ? new Date(expiresAt).getTime() < Date.now() : false;
+  return {
+    planCode: plan.code,
+    planName: plan.name,
+    planPrice: plan.price_monthly,
+    planExpiresAt: expiresAt,
+    planExpired,
+    enabledFeatures: plan.features,
+  };
+}
+
+async function updatePharmacyPlan(pharmacyId, { planCode, planExpiresAt }) {
+  const cleanCode = String(planCode || 'starter_99').trim().toLowerCase();
+  const expiryIso = planExpiresAt ? new Date(planExpiresAt).toISOString() : null;
+  if (useMock()) {
+    const p = getMock().state.pharmacies.find((x) => x.id === pharmacyId);
+    if (!p) return null;
+    p.plan_code = cleanCode;
+    if (planExpiresAt !== undefined) p.plan_expires_at = expiryIso;
+    p.updated_at = new Date().toISOString();
+    return p;
+  }
+  const res = await query(
+    `UPDATE pharmacies
+        SET plan_code = $1,
+            plan_expires_at = COALESCE($2, plan_expires_at),
+            updated_at = NOW()
+      WHERE id = $3
+      RETURNING *`,
+    [cleanCode, expiryIso, pharmacyId]
+  );
+  return res.rows[0] || null;
+}
+
+async function updatePharmacyTemplate(pharmacyId, templateId) {
+  if (!VALID_TEMPLATE_IDS.has(templateId)) {
+    const err = new Error('Invalid storefront template selected.');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (useMock()) {
+    const p = getMock().state.pharmacies.find((x) => x.id === pharmacyId);
+    if (!p) return null;
+    p.storefront_template = templateId;
+    p.updated_at = new Date().toISOString();
+    return p;
+  }
+  const res = await query(
+    `UPDATE pharmacies
+        SET storefront_template = $1,
+            updated_at = NOW()
+      WHERE id = $2
+      RETURNING *`,
+    [templateId, pharmacyId]
+  );
+  return res.rows[0] || null;
+}
+
+async function updatePharmacySlug(pharmacyId, newSlug, isPremiumSlug = false) {
+  const cleanSlug = slugifyPharmacyName(newSlug);
+  if (!cleanSlug || cleanSlug.length < 2) {
+    const err = new Error('Please provide a valid subdomain slug (at least 2 characters).');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (useMock()) {
+    const { state } = getMock();
+    const p = state.pharmacies.find((x) => x.id === pharmacyId);
+    if (!p) return null;
+    if (state.pharmacies.some((x) => x.id !== pharmacyId && x.slug === cleanSlug)) {
+      const err = new Error(`Subdomain "${cleanSlug}" is already assigned to another pharmacy.`);
+      err.statusCode = 409;
+      throw err;
+    }
+    const oldSlug = p.slug;
+    p.slug = cleanSlug;
+    p.is_premium_slug = Boolean(isPremiumSlug);
+    p.updated_at = new Date().toISOString();
+    return { pharmacy: p, oldSlug };
+  }
+
+  const existing = await getPharmacyById(pharmacyId);
+  if (!existing) return null;
+  const dup = await query('SELECT 1 FROM pharmacies WHERE slug = $1 AND id <> $2 LIMIT 1', [
+    cleanSlug,
+    pharmacyId,
+  ]);
+  if (dup.rowCount > 0) {
+    const err = new Error(`Subdomain "${cleanSlug}" is already assigned to another pharmacy.`);
+    err.statusCode = 409;
+    throw err;
+  }
+  const res = await query(
+    `UPDATE pharmacies
+        SET slug = $1,
+            is_premium_slug = $2,
+            updated_at = NOW()
+      WHERE id = $3
+      RETURNING *`,
+    [cleanSlug, Boolean(isPremiumSlug), pharmacyId]
+  );
+  return { pharmacy: res.rows[0], oldSlug: existing.slug };
+}
+
+// ============================================================================
+// PREMIUM SUBDOMAINS POOL (Admin-managed: Add / Delete anytime)
+// ============================================================================
+async function listPremiumSubdomains() {
+  if (useMock()) {
+    return [...getMock().state.premium_subdomains].sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+  }
+  const res = await query('SELECT * FROM premium_subdomains ORDER BY created_at DESC');
+  return res.rows.map((r) => ({ ...r, price: Number(r.price || 0) }));
+}
+
+async function getPremiumSubdomainBySlug(slug) {
+  const clean = slugifyPharmacyName(slug);
+  if (!clean) return null;
+  if (useMock()) {
+    return getMock().state.premium_subdomains.find((d) => d.slug === clean && d.is_active !== false) || null;
+  }
+  const res = await query(
+    'SELECT * FROM premium_subdomains WHERE slug = $1 AND is_active = TRUE LIMIT 1',
+    [clean]
+  );
+  return res.rows[0] ? { ...res.rows[0], price: Number(res.rows[0].price || 0) } : null;
+}
+
+async function createPremiumSubdomain({ slug, price = 999, billing_cycle = 'YEARLY', notes = '' }, adminId = null) {
+  const cleanSlug = slugifyPharmacyName(slug);
+  if (!cleanSlug || cleanSlug.length < 2) {
+    const err = new Error('Please enter a valid subdomain name (min 2 letters/digits).');
+    err.statusCode = 400;
+    throw err;
+  }
+  const safeCycle = ['MONTHLY', 'YEARLY', 'ONE_TIME'].includes(String(billing_cycle).toUpperCase())
+    ? String(billing_cycle).toUpperCase()
+    : 'YEARLY';
+  const safePrice = Math.max(0, Number(price || 0));
+
+  if (useMock()) {
+    const { state, uuid } = getMock();
+    if (state.premium_subdomains.some((d) => d.slug === cleanSlug)) {
+      const err = new Error(`Premium domain "${cleanSlug}" already exists.`);
+      err.statusCode = 409;
+      throw err;
+    }
+    const row = {
+      id: uuid(),
+      slug: cleanSlug,
+      price: safePrice,
+      billing_cycle: safeCycle,
+      notes: String(notes || '').trim() || null,
+      is_active: true,
+      created_by: adminId,
+      created_at: new Date().toISOString(),
+    };
+    state.premium_subdomains.unshift(row);
+    return row;
+  }
+  const res = await query(
+    `INSERT INTO premium_subdomains (slug, price, billing_cycle, notes, is_active, created_by)
+     VALUES ($1,$2,$3,$4,TRUE,$5)
+     RETURNING *`,
+    [cleanSlug, safePrice, safeCycle, String(notes || '').trim() || null, adminId]
+  );
+  return { ...res.rows[0], price: Number(res.rows[0].price || 0) };
+}
+
+async function deletePremiumSubdomain(id) {
+  if (useMock()) {
+    const { state } = getMock();
+    const idx = state.premium_subdomains.findIndex((d) => d.id === id);
+    if (idx === -1) return null;
+    const [removed] = state.premium_subdomains.splice(idx, 1);
+    return removed;
+  }
+  const res = await query('DELETE FROM premium_subdomains WHERE id = $1 RETURNING *', [id]);
+  return res.rows[0] || null;
+}
+
 module.exports = {
   useMock,
   sanitizeUser,
@@ -3463,4 +3847,15 @@ module.exports = {
   deleteDailySalesBill,
   syncPendingDailySales,
   getLastSyncRun,
+  listPlans,
+  getPlanByCode,
+  upsertPlan,
+  buildPharmacyAccessInfo,
+  updatePharmacyPlan,
+  updatePharmacyTemplate,
+  updatePharmacySlug,
+  listPremiumSubdomains,
+  getPremiumSubdomainBySlug,
+  createPremiumSubdomain,
+  deletePremiumSubdomain,
 };

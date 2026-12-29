@@ -18,12 +18,16 @@ class OwnerShell extends StatefulWidget {
     super.key,
     required this.user,
     required this.pharmacy,
+    this.access,
+    this.onAccessChanged,
     required this.onLogout,
     required this.onPharmacyChanged,
   });
 
   final Map<String, dynamic> user;
   final Map<String, dynamic> pharmacy;
+  final Map<String, dynamic>? access;
+  final ValueChanged<Map<String, dynamic>>? onAccessChanged;
   final VoidCallback onLogout;
   final void Function(Map<String, dynamic> pharmacy) onPharmacyChanged;
 
@@ -36,26 +40,59 @@ class _OwnerShellState extends State<OwnerShell> {
   int _unreadNotifs = 0;
   io.Socket? _notifSocket;
 
-  // Audit Logs REMOVED, Logout REMOVED from sidebar,
-  // Suppliers, Staff Management & Settings ADDED!
+  // Plan-gated nav definitions (featureKey == null means ALWAYS visible).
   static const _nav = [
-    _NavItem('Dashboard', Icons.grid_view_rounded),          // 0
-    _NavItem('Medicines', Icons.medication_outlined),        // 1
-    _NavItem('Daily Sales', Icons.edit_note_rounded),        // 2
-    _NavItem('Suppliers', Icons.local_shipping_outlined),    // 3
-    _NavItem('Staff Management', Icons.badge_outlined),      // 4
-    _NavItem('History', Icons.history_rounded),              // 5
-    _NavItem('Help Chat', Icons.chat_bubble_outline_rounded),// 6
-    _NavItem('Notifications', Icons.notifications_outlined), // 7
-    _NavItem('Profile', Icons.store_outlined),               // 8
-    _NavItem('Settings', Icons.settings_outlined),           // 9
+    _NavItem(0, 'Dashboard', Icons.grid_view_rounded, 'dashboard'),
+    _NavItem(1, 'Medicines', Icons.medication_outlined, 'medicines'),
+    _NavItem(2, 'Daily Sales', Icons.edit_note_rounded, 'daily_sales'),
+    _NavItem(3, 'Suppliers', Icons.local_shipping_outlined, 'suppliers'),
+    _NavItem(4, 'Staff Management', Icons.badge_outlined, 'staff_management'),
+    _NavItem(5, 'History', Icons.history_rounded, 'history'),
+    _NavItem(6, 'Help Chat', Icons.chat_bubble_outline_rounded, 'chat'),
+    _NavItem(7, 'Notifications', Icons.notifications_outlined, 'notifications'),
+    _NavItem(8, 'Profile', Icons.store_outlined, null),
+    _NavItem(9, 'Settings', Icons.settings_outlined, null),
   ];
+
+  Set<String>? get _enabledFeatureSet {
+    final list = widget.access?['enabledFeatures'];
+    if (list is List) {
+      return list.map((e) => e.toString()).toSet();
+    }
+    return null;
+  }
+
+  bool _hasFeature(String? key) {
+    if (key == null) return true;
+    final set = _enabledFeatureSet;
+    if (set == null) return true;
+    return set.contains(key);
+  }
+
+  List<_NavItem> get _visibleNav =>
+      _nav.where((item) => _hasFeature(item.featureKey)).toList();
 
   @override
   void initState() {
     super.initState();
-    _loadUnreadCount();
-    _listenForNotifications();
+    _ensureValidIndex();
+    if (_hasFeature('notifications')) {
+      _loadUnreadCount();
+      _listenForNotifications();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant OwnerShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _ensureValidIndex();
+  }
+
+  void _ensureValidIndex() {
+    final visible = _visibleNav;
+    if (visible.isNotEmpty && !visible.any((n) => n.id == _index)) {
+      _index = visible.first.id;
+    }
   }
 
   Future<void> _loadUnreadCount() async {
@@ -111,9 +148,12 @@ class _OwnerShellState extends State<OwnerShell> {
           },
         );
       case 1:
-        return const MedicinesView();
+        return MedicinesView(canBulkImport: _hasFeature('bulk_import'));
       case 2:
-        return DailySalesView(pharmacy: widget.pharmacy);
+        return DailySalesView(
+          pharmacy: widget.pharmacy,
+          canPrintPdf: _hasFeature('pdf_billing'),
+        );
       case 3:
         return const SuppliersView();
       case 4:
@@ -129,7 +169,11 @@ class _OwnerShellState extends State<OwnerShell> {
           },
         );
       case 8:
-        return ProfileView(onProfileUpdated: widget.onPharmacyChanged);
+        return ProfileView(
+          access: widget.access,
+          onAccessUpdated: widget.onAccessChanged,
+          onProfileUpdated: widget.onPharmacyChanged,
+        );
       default:
         return OwnerSettingsView(
           user: widget.user,
@@ -207,15 +251,16 @@ class _OwnerShellState extends State<OwnerShell> {
               behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
               child: ListView.builder(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
-                itemCount: _nav.length,
+                itemCount: _visibleNav.length,
                 itemBuilder: (_, i) {
-                  final active = _index == i;
+                  final item = _visibleNav[i];
+                  final active = _index == item.id;
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 4),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(12),
                       onTap: () {
-                        setState(() => _index = i);
+                        setState(() => _index = item.id);
                         if (isDrawer) Navigator.pop(context);
                       },
                       child: AnimatedContainer(
@@ -238,14 +283,14 @@ class _OwnerShellState extends State<OwnerShell> {
                         child: Row(
                           children: [
                             Icon(
-                              _nav[i].icon,
+                              item.icon,
                               size: 19,
                               color: active ? Colors.white : TwColors.slate500,
                             ),
                             const SizedBox(width: 12),
                             Expanded(
                               child: Text(
-                                _nav[i].label,
+                                item.label,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 13,
@@ -257,7 +302,7 @@ class _OwnerShellState extends State<OwnerShell> {
                                 ),
                               ),
                             ),
-                            if (i == 7 && _unreadNotifs > 0)
+                            if (item.id == 7 && _unreadNotifs > 0)
                               CircleAvatar(
                                 radius: 10,
                                 backgroundColor: TwColors.rose600,
@@ -358,7 +403,7 @@ class _OwnerShellState extends State<OwnerShell> {
                   ),
                 ),
               const Spacer(),
-              if (!wide) ...[
+              if (_hasFeature('medicines') && !wide) ...[
                 _TopIconButton(
                   icon: Icons.search_rounded,
                   tooltip: 'Search Medicines',
@@ -366,19 +411,23 @@ class _OwnerShellState extends State<OwnerShell> {
                 ),
                 const SizedBox(width: 6),
               ],
-              _TopIconButton(
-                icon: Icons.notifications_none_rounded,
-                tooltip: 'Notifications',
-                badgeCount: _unreadNotifs,
-                onTap: () => setState(() => _index = 7),
-              ),
-              SizedBox(width: wide ? 8 : 6),
-              _TopIconButton(
-                icon: Icons.chat_bubble_outline_rounded,
-                tooltip: 'Help Chat',
-                onTap: () => setState(() => _index = 6),
-              ),
-              SizedBox(width: wide ? 10 : 6),
+              if (_hasFeature('notifications')) ...[
+                _TopIconButton(
+                  icon: Icons.notifications_none_rounded,
+                  tooltip: 'Notifications',
+                  badgeCount: _unreadNotifs,
+                  onTap: () => setState(() => _index = 7),
+                ),
+                SizedBox(width: wide ? 8 : 6),
+              ],
+              if (_hasFeature('chat')) ...[
+                _TopIconButton(
+                  icon: Icons.chat_bubble_outline_rounded,
+                  tooltip: 'Help Chat',
+                  onTap: () => setState(() => _index = 6),
+                ),
+                SizedBox(width: wide ? 10 : 6),
+              ],
               _AttachedAccountMenu(
                 wide: wide,
                 name: ownerName,
@@ -399,6 +448,11 @@ class _OwnerShellState extends State<OwnerShell> {
 
   @override
   Widget build(BuildContext context) {
+    final planExpired = widget.access?['planExpired'] == true;
+    final planName = widget.access?['planName']?.toString() ?? 'Current';
+    final mobileNav = _visibleNav.take(5).toList();
+    final activeMobileIdx = mobileNav.indexWhere((n) => n.id == _index);
+
     return LayoutBuilder(
       builder: (context, c) {
         final wide = c.maxWidth >= 960;
@@ -411,29 +465,52 @@ class _OwnerShellState extends State<OwnerShell> {
                 child: Column(
                   children: [
                     _topBar(wide: wide),
+                    if (planExpired)
+                      Container(
+                        width: double.infinity,
+                        color: TwColors.rose50,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 9),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.warning_amber_rounded,
+                                size: 18, color: TwColors.rose600),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Your $planName plan has expired. Your data is safe — please contact Super Admin to renew your subscription.',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: TwColors.rose700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     Expanded(child: _body()),
                   ],
                 ),
               ),
             ],
           ),
-          bottomNavigationBar: wide
+          bottomNavigationBar: wide || mobileNav.length < 2
               ? null
               : NavigationBar(
-                  selectedIndex: _index <= 4 ? _index : 0,
-                  onDestinationSelected: (i) => setState(() => _index = i),
-                  destinations: const [
-                    NavigationDestination(
-                        icon: Icon(Icons.grid_view_outlined), label: 'Home'),
-                    NavigationDestination(
-                        icon: Icon(Icons.medication_outlined), label: 'Stock'),
-                    NavigationDestination(
-                        icon: Icon(Icons.receipt_long_outlined), label: 'Billing'),
-                    NavigationDestination(
-                        icon: Icon(Icons.local_shipping_outlined), label: 'Suppliers'),
-                    NavigationDestination(
-                        icon: Icon(Icons.badge_outlined), label: 'Staff'),
-                  ],
+                  selectedIndex: activeMobileIdx >= 0 ? activeMobileIdx : 0,
+                  onDestinationSelected: (i) =>
+                      setState(() => _index = mobileNav[i].id),
+                  destinations: mobileNav
+                      .map((item) => NavigationDestination(
+                            icon: Icon(item.icon),
+                            label: item.label == 'Staff Management'
+                                ? 'Staff'
+                                : item.label == 'Daily Sales'
+                                    ? 'Billing'
+                                    : item.label,
+                          ))
+                      .toList(),
                 ),
         );
       },
@@ -783,7 +860,9 @@ class _DropdownHoverItemState extends State<_DropdownHoverItem> {
 }
 
 class _NavItem {
-  const _NavItem(this.label, this.icon);
+  const _NavItem(this.id, this.label, this.icon, this.featureKey);
+  final int id;
   final String label;
   final IconData icon;
+  final String? featureKey;
 }

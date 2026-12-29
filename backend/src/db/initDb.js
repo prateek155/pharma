@@ -2,6 +2,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const bcrypt = require('bcryptjs');
 const env = require('../config/env');
+const { DEFAULT_PLANS, INITIAL_PREMIUM_SUBDOMAINS } = require('../config/featureRegistry');
 const { query, getPool } = require('../config/neon');
 
 async function initDatabase() {
@@ -26,7 +27,61 @@ async function initDatabase() {
       ADD COLUMN IF NOT EXISTS customer_name VARCHAR(140),
       ADD COLUMN IF NOT EXISTS unit_price_snapshot NUMERIC(12, 2) NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS total_price NUMERIC(12, 2) NOT NULL DEFAULT 0;
+    ALTER TABLE pharmacies
+      ADD COLUMN IF NOT EXISTS pharmacist_photo_doc_id VARCHAR(120),
+      ADD COLUMN IF NOT EXISTS whatsapp_number VARCHAR(20),
+      ADD COLUMN IF NOT EXISTS whatsapp_message VARCHAR(240),
+      ADD COLUMN IF NOT EXISTS storefront_template VARCHAR(40) NOT NULL DEFAULT 'classic_blue',
+      ADD COLUMN IF NOT EXISTS plan_code VARCHAR(40) NOT NULL DEFAULT 'starter_99',
+      ADD COLUMN IF NOT EXISTS plan_expires_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS is_premium_slug BOOLEAN NOT NULL DEFAULT FALSE;
   `);
+
+  // Allow pharmacist_photo category in existing Neon DB constraint
+  await query(`
+    DO $$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'document_records_doc_category_check'
+      ) THEN
+        ALTER TABLE document_records DROP CONSTRAINT document_records_doc_category_check;
+      END IF;
+      ALTER TABLE document_records
+        ADD CONSTRAINT document_records_doc_category_check
+        CHECK (doc_category IN ('license', 'shop_registration', 'shop_photo', 'pharmacist_photo', 'gst_certificate', 'other'));
+    END $$;
+  `);
+
+  // Seed default plans (idempotent — preserves Admin customizations once created)
+  for (const plan of DEFAULT_PLANS) {
+    await query(
+      `INSERT INTO plans (code, name, price_monthly, description, features, sort_order, is_active)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, TRUE)
+       ON CONFLICT (code) DO NOTHING`,
+      [
+        plan.code,
+        plan.name,
+        plan.price_monthly,
+        plan.description,
+        JSON.stringify(plan.features),
+        plan.sort_order,
+      ]
+    );
+  }
+
+  // Seed 4 initial random premium domains ONLY when the table is completely empty
+  // (so if Super Admin deletes all 4 later, they stay deleted across restarts!)
+  const premCount = await query('SELECT COUNT(*)::int AS cnt FROM premium_subdomains');
+  if ((premCount.rows[0]?.cnt || 0) === 0) {
+    for (const d of INITIAL_PREMIUM_SUBDOMAINS) {
+      await query(
+        `INSERT INTO premium_subdomains (slug, price, billing_cycle, notes, is_active)
+         VALUES ($1, $2, $3, $4, TRUE)
+         ON CONFLICT (slug) DO NOTHING`,
+        [d.slug, d.price, d.billing_cycle, d.notes]
+      );
+    }
+  }
 
   console.log('[DB Init] Neon PostgreSQL schema & migrations applied cleanly.');
 

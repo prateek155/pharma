@@ -1,6 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const env = require('../config/env');
+const { STOREFRONT_TEMPLATES } = require('../config/featureRegistry');
 const { CACHE_TTL, cacheGet, cacheSet, cacheDel } = require('../config/redis');
 const repo = require('../db/repository');
 const { executeDailySalesSync } = require('../services/dailySalesSyncService');
@@ -9,6 +10,7 @@ const {
   requireRole,
   requirePasswordUpdated,
   requireProfileCompleted,
+  requireFeature,
 } = require('../middleware/auth');
 
 const router = express.Router();
@@ -20,8 +22,12 @@ const profileSchema = z.object({
   pincode: z.string().max(20).optional(),
   shop_registration_no: z.string().min(3).max(100),
   license_no: z.string().min(3).max(100),
-  license_doc_id: z.string().max(120).optional(),
-  shop_photo_doc_id: z.string().max(120).optional(),
+  license_doc_id: z.string().max(120).optional().nullable(),
+  shop_photo_doc_id: z.string().max(120).optional().nullable(),
+  pharmacist_photo_doc_id: z.string().max(120).optional().nullable(),
+  whatsapp_number: z.string().max(20).optional().nullable(),
+  whatsapp_message: z.string().max(240).optional().nullable(),
+  storefront_template: z.string().max(40).optional(),
   app_notifications_enabled: z.boolean().optional(),
   whatsapp_notifications_enabled: z.boolean().optional(),
 });
@@ -67,7 +73,7 @@ const billSchema = z.object({
     .min(1),
 });
 
-router.get('/dashboard', async (req, res, next) => {
+router.get('/dashboard', requireFeature('dashboard'), async (req, res, next) => {
   try {
     return res.json(await repo.getOwnerDashboard(req.user.pharmacy_id));
   } catch (err) {
@@ -84,11 +90,14 @@ router.get('/profile', async (req, res, next) => {
 
     const pharmacy = await repo.getPharmacyById(req.user.pharmacy_id);
     const documents = await repo.listPharmacyDocuments(req.user.pharmacy_id);
+    const access = await repo.buildPharmacyAccessInfo(pharmacy);
     const payload = {
       pharmacy: pharmacy
         ? { ...pharmacy, public_url: `https://${pharmacy.slug}.${env.appDomain}` }
         : null,
       documents,
+      access,
+      templates: STOREFRONT_TEMPLATES,
     };
     await cacheSet(cacheKey, payload, CACHE_TTL.OWNER_PROFILE);
     return res.json(payload);
@@ -103,7 +112,29 @@ router.put('/profile', requirePasswordUpdated, async (req, res, next) => {
     if (!parsed.success) {
       return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid profile data.' });
     }
-    const updated = await repo.updatePharmacyProfile(req.user.pharmacy_id, parsed.data);
+    const existingPharma = await repo.getPharmacyById(req.user.pharmacy_id);
+    if (!existingPharma) return res.status(404).json({ error: 'Pharmacy not found.' });
+    const access = await repo.buildPharmacyAccessInfo(existingPharma);
+    const patch = { ...parsed.data };
+
+    // Clean WhatsApp phone digits if provided
+    if (patch.whatsapp_number !== undefined) {
+      const cleanedWa = String(patch.whatsapp_number || '').replace(/[^0-9]/g, '');
+      patch.whatsapp_number = cleanedWa.length >= 6 ? cleanedWa : null;
+    }
+    // Check premium template entitlement before saving
+    if (patch.storefront_template) {
+      const tpl = STOREFRONT_TEMPLATES.find((t) => t.id === patch.storefront_template);
+      if (tpl?.isPremium && !access.enabledFeatures.includes('premium_templates')) {
+        return res.status(403).json({
+          code: 'FEATURE_LOCKED',
+          feature: 'premium_templates',
+          error: `"${tpl.name}" requires the Premium Website Templates feature. Upgrade your plan to unlock it.`,
+        });
+      }
+    }
+
+    const updated = await repo.updatePharmacyProfile(req.user.pharmacy_id, patch);
     if (!updated) return res.status(404).json({ error: 'Pharmacy not found.' });
     await cacheDel(`public:pharmacy:${updated.slug}`);
     await cacheDel(`owner:profile:${updated.id}`);
@@ -133,7 +164,7 @@ router.put('/profile', requirePasswordUpdated, async (req, res, next) => {
 // Audit Logs feature removed from Owner side (available to Super Admin only).
 
 // Weekly Update History (own pharmacy)
-router.get('/weekly-history', async (req, res, next) => {
+router.get('/weekly-history', requireFeature('history'), async (req, res, next) => {
   try {
     const history = await repo.getPharmacyWeeklyHistory(req.user.pharmacy_id, 24);
     return res.json({ history });
@@ -143,7 +174,7 @@ router.get('/weekly-history', async (req, res, next) => {
 });
 
 // Medicines CRUD (read allowed, mutations require password change + profile completed)
-router.get('/medicines', async (req, res, next) => {
+router.get('/medicines', requireFeature('medicines'), async (req, res, next) => {
   try {
     const search = String(req.query.search || '').trim();
     const lowStockOnly = req.query.lowStock === 'true';
@@ -165,7 +196,7 @@ router.get('/medicines', async (req, res, next) => {
   }
 });
 
-router.post('/medicines', requirePasswordUpdated, requireProfileCompleted, async (req, res, next) => {
+router.post('/medicines', requirePasswordUpdated, requireProfileCompleted, requireFeature('medicines'), async (req, res, next) => {
   try {
     const parsed = medicineSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -193,7 +224,7 @@ router.post('/medicines', requirePasswordUpdated, requireProfileCompleted, async
   }
 });
 
-router.put('/medicines/:id', requirePasswordUpdated, requireProfileCompleted, async (req, res, next) => {
+router.put('/medicines/:id', requirePasswordUpdated, requireProfileCompleted, requireFeature('medicines'), async (req, res, next) => {
   try {
     const parsed = medicineSchema.partial().safeParse(req.body);
     if (!parsed.success) {
@@ -222,7 +253,7 @@ router.put('/medicines/:id', requirePasswordUpdated, requireProfileCompleted, as
   }
 });
 
-router.delete('/medicines/:id', requirePasswordUpdated, requireProfileCompleted, async (req, res, next) => {
+router.delete('/medicines/:id', requirePasswordUpdated, requireProfileCompleted, requireFeature('medicines'), async (req, res, next) => {
   try {
     const med = await repo.deleteMedicine(req.user.pharmacy_id, req.params.id, req.user.id);
     if (!med) return res.status(404).json({ error: 'Medicine not found.' });
@@ -300,7 +331,7 @@ router.post('/fcm-token', async (req, res, next) => {
 });
 
 // Owner notifications inbox (messages sent by Super Admin via FCM / portal)
-router.get('/notifications', async (req, res, next) => {
+router.get('/notifications', requireFeature('notifications'), async (req, res, next) => {
   try {
     const notifications = await repo.listPharmacyNotifications(req.user.pharmacy_id, 50);
     const unreadCount = notifications.filter((n) => !n.is_read).length;
@@ -310,7 +341,7 @@ router.get('/notifications', async (req, res, next) => {
   }
 });
 
-router.post('/notifications/:id/read', async (req, res, next) => {
+router.post('/notifications/:id/read', requireFeature('notifications'), async (req, res, next) => {
   try {
     const updated = await repo.markNotificationRead(req.user.pharmacy_id, req.params.id);
     if (!updated) return res.status(404).json({ error: 'Notification not found.' });
@@ -323,7 +354,7 @@ router.post('/notifications/:id/read', async (req, res, next) => {
 // ============================================================================
 // BULK MEDICINE IMPORT (array of medicines from CSV/JSON)
 // ============================================================================
-router.post('/medicines/bulk-import', requirePasswordUpdated, requireProfileCompleted, async (req, res, next) => {
+router.post('/medicines/bulk-import', requirePasswordUpdated, requireProfileCompleted, requireFeature('bulk_import'), async (req, res, next) => {
   try {
     const list = Array.isArray(req.body?.medicines) ? req.body.medicines : [];
     if (!list.length) {
@@ -366,7 +397,7 @@ router.post('/medicines/bulk-import', requirePasswordUpdated, requireProfileComp
 // ============================================================================
 // SUPPLIERS (Owner manages who they buy medicines from)
 // ============================================================================
-router.get('/suppliers', async (req, res, next) => {
+router.get('/suppliers', requireFeature('suppliers'), async (req, res, next) => {
   try {
     const cacheKey = `owner:suppliers:${req.user.pharmacy_id}`;
     const cached = await cacheGet(cacheKey);
@@ -379,7 +410,7 @@ router.get('/suppliers', async (req, res, next) => {
   }
 });
 
-router.post('/suppliers', async (req, res, next) => {
+router.post('/suppliers', requireFeature('suppliers'), async (req, res, next) => {
   try {
     const supplier_name = String(req.body?.supplier_name || '').trim();
     const shop_name = String(req.body?.shop_name || '').trim();
@@ -399,7 +430,7 @@ router.post('/suppliers', async (req, res, next) => {
   }
 });
 
-router.delete('/suppliers/:id', async (req, res, next) => {
+router.delete('/suppliers/:id', requireFeature('suppliers'), async (req, res, next) => {
   try {
     const removed = await repo.deleteSupplier(req.user.pharmacy_id, req.params.id);
     if (!removed) return res.status(404).json({ error: 'Supplier not found.' });
@@ -413,7 +444,7 @@ router.delete('/suppliers/:id', async (req, res, next) => {
 // ============================================================================
 // STAFF MANAGEMENT (Members, Daily Attendance, Monthly Salary Records)
 // ============================================================================
-router.get('/staff', async (req, res, next) => {
+router.get('/staff', requireFeature('staff_management'), async (req, res, next) => {
   try {
     const cacheKey = `owner:staff:${req.user.pharmacy_id}`;
     const cached = await cacheGet(cacheKey);
@@ -426,7 +457,7 @@ router.get('/staff', async (req, res, next) => {
   }
 });
 
-router.post('/staff', async (req, res, next) => {
+router.post('/staff', requireFeature('staff_management'), async (req, res, next) => {
   try {
     const name = String(req.body?.name || '').trim();
     const phone = String(req.body?.phone || '').trim();
@@ -449,7 +480,7 @@ router.post('/staff', async (req, res, next) => {
   }
 });
 
-router.delete('/staff/:id', async (req, res, next) => {
+router.delete('/staff/:id', requireFeature('staff_management'), async (req, res, next) => {
   try {
     const removed = await repo.deleteStaff(req.user.pharmacy_id, req.params.id);
     if (!removed) return res.status(404).json({ error: 'Staff member not found.' });
@@ -461,7 +492,7 @@ router.delete('/staff/:id', async (req, res, next) => {
   }
 });
 
-router.get('/staff/attendance', async (req, res, next) => {
+router.get('/staff/attendance', requireFeature('staff_management'), async (req, res, next) => {
   try {
     const date = req.query.date || new Date().toISOString().slice(0, 10);
     const cacheKey = `owner:attendance:${req.user.pharmacy_id}:${date}`;
@@ -475,7 +506,7 @@ router.get('/staff/attendance', async (req, res, next) => {
   }
 });
 
-router.get('/staff/attendance/summary', async (req, res, next) => {
+router.get('/staff/attendance/summary', requireFeature('staff_management'), async (req, res, next) => {
   try {
     const data = await repo.getAttendanceSummary(req.user.pharmacy_id, {
       from: req.query.from,
@@ -487,7 +518,7 @@ router.get('/staff/attendance/summary', async (req, res, next) => {
   }
 });
 
-router.post('/staff/attendance', async (req, res, next) => {
+router.post('/staff/attendance', requireFeature('staff_management'), async (req, res, next) => {
   try {
     const staff_id = String(req.body?.staff_id || '').trim();
     const status = String(req.body?.status || '').toUpperCase();
@@ -507,7 +538,7 @@ router.post('/staff/attendance', async (req, res, next) => {
   }
 });
 
-router.get('/staff/salaries', async (req, res, next) => {
+router.get('/staff/salaries', requireFeature('staff_management'), async (req, res, next) => {
   try {
     const cacheKey = `owner:salaries:${req.user.pharmacy_id}`;
     const cached = await cacheGet(cacheKey);
@@ -520,7 +551,7 @@ router.get('/staff/salaries', async (req, res, next) => {
   }
 });
 
-router.post('/staff/salaries', async (req, res, next) => {
+router.post('/staff/salaries', requireFeature('staff_management'), async (req, res, next) => {
   try {
     const staff_id = String(req.body?.staff_id || '').trim();
     const salary_month = String(req.body?.salary_month || '').trim();
@@ -569,7 +600,7 @@ const dailySaleBillSchema = z.object({
     .max(50),
 });
 
-router.get('/daily-sales', async (req, res, next) => {
+router.get('/daily-sales', requireFeature('daily_sales'), async (req, res, next) => {
   try {
     const data = await repo.listDailySalesEntries(req.user.pharmacy_id, {
       date: req.query.date || null,
@@ -581,7 +612,7 @@ router.get('/daily-sales', async (req, res, next) => {
   }
 });
 
-router.get('/daily-sales/medicines', async (req, res, next) => {
+router.get('/daily-sales/medicines', requireFeature('daily_sales'), async (req, res, next) => {
   try {
     const medicines = await repo.listMedicinesWithAvailable(req.user.pharmacy_id, {
       search: req.query.search || '',
@@ -592,7 +623,7 @@ router.get('/daily-sales/medicines', async (req, res, next) => {
   }
 });
 
-router.get('/daily-sales/export', async (req, res, next) => {
+router.get('/daily-sales/export', requireFeature('daily_sales'), async (req, res, next) => {
   try {
     const data = await repo.listDailySalesEntries(req.user.pharmacy_id, {
       date: req.query.date || null,
@@ -633,7 +664,7 @@ router.get('/daily-sales/export', async (req, res, next) => {
   }
 });
 
-router.post('/daily-sales/bill', requirePasswordUpdated, requireProfileCompleted, async (req, res, next) => {
+router.post('/daily-sales/bill', requirePasswordUpdated, requireProfileCompleted, requireFeature('daily_sales'), async (req, res, next) => {
   try {
     const parsed = dailySaleBillSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -646,7 +677,7 @@ router.post('/daily-sales/bill', requirePasswordUpdated, requireProfileCompleted
   }
 });
 
-router.delete('/daily-sales/bill/:billGroupId', requirePasswordUpdated, requireProfileCompleted, async (req, res, next) => {
+router.delete('/daily-sales/bill/:billGroupId', requirePasswordUpdated, requireProfileCompleted, requireFeature('daily_sales'), async (req, res, next) => {
   try {
     const removed = await repo.deleteDailySalesBill(req.user.pharmacy_id, req.params.billGroupId);
     if (!removed) return res.status(404).json({ error: 'Bill not found.' });
@@ -656,7 +687,7 @@ router.delete('/daily-sales/bill/:billGroupId', requirePasswordUpdated, requireP
   }
 });
 
-router.post('/daily-sales', requirePasswordUpdated, requireProfileCompleted, async (req, res, next) => {
+router.post('/daily-sales', requirePasswordUpdated, requireProfileCompleted, requireFeature('daily_sales'), async (req, res, next) => {
   try {
     const parsed = dailySaleSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -669,7 +700,7 @@ router.post('/daily-sales', requirePasswordUpdated, requireProfileCompleted, asy
   }
 });
 
-router.put('/daily-sales/:id', requirePasswordUpdated, requireProfileCompleted, async (req, res, next) => {
+router.put('/daily-sales/:id', requirePasswordUpdated, requireProfileCompleted, requireFeature('daily_sales'), async (req, res, next) => {
   try {
     const sold_qty = Number(req.body?.sold_qty);
     const updated = await repo.updateDailySalesEntry(req.user.pharmacy_id, req.params.id, { sold_qty });
@@ -679,7 +710,7 @@ router.put('/daily-sales/:id', requirePasswordUpdated, requireProfileCompleted, 
   }
 });
 
-router.delete('/daily-sales/:id', requirePasswordUpdated, requireProfileCompleted, async (req, res, next) => {
+router.delete('/daily-sales/:id', requirePasswordUpdated, requireProfileCompleted, requireFeature('daily_sales'), async (req, res, next) => {
   try {
     const removed = await repo.deleteDailySalesEntry(req.user.pharmacy_id, req.params.id);
     if (!removed) return res.status(404).json({ error: 'Entry not found.' });
@@ -689,7 +720,7 @@ router.delete('/daily-sales/:id', requirePasswordUpdated, requireProfileComplete
   }
 });
 
-router.post('/daily-sales/sync-now', requirePasswordUpdated, requireProfileCompleted, async (req, res, next) => {
+router.post('/daily-sales/sync-now', requirePasswordUpdated, requireProfileCompleted, requireFeature('daily_sales'), async (req, res, next) => {
   try {
     const result = await executeDailySalesSync({
       pharmacyId: req.user.pharmacy_id,

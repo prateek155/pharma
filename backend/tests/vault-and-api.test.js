@@ -157,11 +157,15 @@ describe('PharmaHub End-to-End SaaS Lifecycle', () => {
         state: 'Rajasthan',
         email: 'suresh@shreerammedical.in',
         password: 'TempPassword@1',
+        planCode: 'pro_299',
+        planExpiresAt: new Date(Date.now() + 90 * 86400000).toISOString(),
       },
     });
     assert.equal(res.status, 201);
     createdPharmacy = res.json.pharmacy;
     assert.equal(createdPharmacy.slug, 'shree-ram-medical-store');
+    assert.equal(createdPharmacy.plan_code, 'pro_299');
+    assert.ok(createdPharmacy.plan_expires_at);
     assert.equal(createdPharmacy.email, 'suresh@shreerammedical.in');
     assert.equal(res.json.owner.login_id, 'suresh@shreerammedical.in');
     assert.equal(res.json.owner.email, 'suresh@shreerammedical.in');
@@ -210,14 +214,27 @@ describe('PharmaHub End-to-End SaaS Lifecycle', () => {
     });
     assert.equal(earlyRelease.status, 400);
 
-    // Upload license image via multipart form-data
+    // Upload mandatory pharmacist photo via multipart form-data (license photo is now optional!)
     const imgBuf = await sharp({
       create: { width: 80, height: 60, channels: 3, background: { r: 30, g: 64, b: 175 } },
     }).jpeg().toBuffer();
 
+    const profMissingPhoto = await req('PUT', '/api/owner/profile', {
+      token: ownerToken,
+      body: {
+        email: 'suresh@shreerammedical.in',
+        address: '14 Lake Palace Road',
+        pincode: '313001',
+        shop_registration_no: 'RJ-UDR-9012',
+        license_no: 'DL-21B-2026-8812',
+      },
+    });
+    assert.equal(profMissingPhoto.status, 200);
+    assert.equal(profMissingPhoto.json.pharmacy.profile_completed, false);
+
     const form = new FormData();
-    form.append('category', 'license');
-    form.append('file', new Blob([imgBuf], { type: 'image/jpeg' }), 'license.jpg');
+    form.append('category', 'pharmacist_photo');
+    form.append('file', new Blob([imgBuf], { type: 'image/jpeg' }), 'pharmacist.jpg');
     const uploadRes = await fetch(`${baseUrl}/api/documents/upload`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${ownerToken}` },
@@ -227,7 +244,7 @@ describe('PharmaHub End-to-End SaaS Lifecycle', () => {
     assert.equal(uploadRes.status, 201);
     createdDocId = uploadJson.document.id;
 
-    // Complete profile
+    // Complete profile with mandatory pharmacist photo, WhatsApp number & storefront template
     const profRes = await req('PUT', '/api/owner/profile', {
       token: ownerToken,
       body: {
@@ -236,13 +253,18 @@ describe('PharmaHub End-to-End SaaS Lifecycle', () => {
         pincode: '313001',
         shop_registration_no: 'RJ-UDR-9012',
         license_no: 'DL-21B-2026-8812',
-        license_doc_id: createdDocId,
+        pharmacist_photo_doc_id: createdDocId,
+        whatsapp_number: '919829011223',
+        whatsapp_message: 'Hi from Shree Ram Medical!',
+        storefront_template: 'modern_dark',
         app_notifications_enabled: true,
         whatsapp_notifications_enabled: true,
       },
     });
     assert.equal(profRes.status, 200);
     assert.equal(profRes.json.pharmacy.profile_completed, true);
+    assert.equal(profRes.json.pharmacy.whatsapp_number, '919829011223');
+    assert.equal(profRes.json.pharmacy.storefront_template, 'modern_dark');
 
     // Owner can now add medicines & bills
     const medRes = await req('POST', '/api/owner/medicines', {
@@ -270,6 +292,8 @@ describe('PharmaHub End-to-End SaaS Lifecycle', () => {
     assert.equal(pubGet.status, 200);
     assert.equal(pubGet.json.readOnly, true);
     assert.equal(pubGet.json.pharmacy.licenseNo, 'DL-21B-2026-8812');
+    assert.equal(pubGet.json.pharmacy.whatsappNumber, '919829011223');
+    assert.equal(pubGet.json.pharmacy.storefrontTemplate, 'modern_dark');
     assert.equal(pubGet.json.medicines.length, 1);
     assert.equal(pubGet.json.cache.pharmacyCached, false);
     assert.equal(pubGet.json.cache.medicinesCached, false);
@@ -773,5 +797,132 @@ describe('PharmaHub End-to-End SaaS Lifecycle', () => {
 
     const blockedAfterDelete = await req('GET', '/api/owner/dashboard', { token: ownerToken });
     assert.equal(blockedAfterDelete.status, 401);
+  });
+
+  test('Duplicate city-based slugs, Premium Domains CRUD, Plan gating & Admin Password verification', async () => {
+    // 1. Verify 4 initial seeded random premium domains & availability check
+    const initPrem = await req('GET', '/api/super-admin/premium-subdomains', { token: adminToken });
+    assert.equal(initPrem.status, 200);
+    assert.equal(initPrem.json.domains.length, 4);
+
+    const checkCare = await req('GET', '/api/public/subdomain/check?slug=care');
+    assert.equal(checkCare.status, 200);
+    assert.equal(checkCare.json.available, true);
+    assert.equal(checkCare.json.isPremium, true);
+
+    // Admin deletes a seeded domain and adds a brand-new premium domain
+    const delPrem = await req('DELETE', `/api/super-admin/premium-subdomains/${initPrem.json.domains[0].id}`, {
+      token: adminToken,
+    });
+    assert.equal(delPrem.status, 200);
+
+    const addPrem = await req('POST', '/api/super-admin/premium-subdomains', {
+      token: adminToken,
+      body: { slug: 'apollo', price: 2499, billing_cycle: 'YEARLY', notes: 'Top brand slug' },
+    });
+    assert.equal(addPrem.status, 201);
+    assert.equal(addPrem.json.domain.slug, 'apollo');
+
+    // 2. Duplicate pharmacy names generate city-based unique slugs
+    const d1 = await req('POST', '/api/super-admin/pharmacies', {
+      token: adminToken,
+      body: {
+        name: 'Gupta Medical Hall',
+        ownerName: 'Gaurav',
+        contactNo: '+91 9800000001',
+        city: 'Jaipur',
+        state: 'Rajasthan',
+        email: 'gupta1@test.in',
+        password: 'TempPassword@1',
+        planCode: 'starter_99',
+        planExpiresAt: new Date(Date.now() + 30 * 86400000).toISOString(),
+      },
+    });
+    const d2 = await req('POST', '/api/super-admin/pharmacies', {
+      token: adminToken,
+      body: {
+        name: 'Gupta Medical Hall',
+        ownerName: 'Anil',
+        contactNo: '+91 9800000002',
+        city: 'Kota',
+        state: 'Rajasthan',
+        email: 'gupta2@test.in',
+        password: 'TempPassword@1',
+        planCode: 'starter_99',
+      },
+    });
+    const d3 = await req('POST', '/api/super-admin/pharmacies', {
+      token: adminToken,
+      body: {
+        name: 'Gupta Medical Hall',
+        ownerName: 'Vikas',
+        contactNo: '+91 9800000003',
+        city: 'Kota',
+        state: 'Rajasthan',
+        email: 'gupta3@test.in',
+        password: 'TempPassword@1',
+        planCode: 'starter_99',
+      },
+    });
+    assert.equal(d1.json.pharmacy.slug, 'gupta-medical-hall');
+    assert.equal(d2.json.pharmacy.slug, 'gupta-medical-hall-kota');
+    assert.equal(d3.json.pharmacy.slug, 'gupta-medical-hall-kota-2');
+
+    // 3. Plan-based feature gating blocks Starter from Staff & Suppliers
+    const sLogin = await req('POST', '/api/auth/login', {
+      body: { loginId: 'gupta1@test.in', password: 'TempPassword@1' },
+    });
+    assert.equal(sLogin.status, 200);
+    const sToken = sLogin.json.token;
+    assert.equal(sLogin.json.access.planCode, 'starter_99');
+    assert.equal(sLogin.json.access.enabledFeatures.includes('suppliers'), false);
+
+    const blockedStaff = await req('GET', '/api/owner/staff', { token: sToken });
+    assert.equal(blockedStaff.status, 403);
+    assert.equal(blockedStaff.json.code, 'FEATURE_LOCKED');
+
+    const blockedSuppliers = await req('GET', '/api/owner/suppliers', { token: sToken });
+    assert.equal(blockedSuppliers.status, 403);
+    assert.equal(blockedSuppliers.json.code, 'FEATURE_LOCKED');
+
+    // 4. Admin plan feature update REQUIRES correct Super Admin password
+    const wrongPwd = await req('PUT', '/api/super-admin/plans/starter_99', {
+      token: adminToken,
+      body: {
+        name: 'Starter',
+        price_monthly: 99,
+        features: ['dashboard', 'medicines', 'suppliers'],
+        adminPassword: 'WrongAdminPassword!',
+      },
+    });
+    assert.equal(wrongPwd.status, 401);
+    assert.equal(wrongPwd.json.code, 'INVALID_ADMIN_PASSWORD');
+
+    // Still locked because password failed!
+    const stillBlocked = await req('GET', '/api/owner/suppliers', { token: sToken });
+    assert.equal(stillBlocked.status, 403);
+
+    // Correct Super Admin password unlocks `suppliers` IMMEDIATELY across all starter_99 pharmacies!
+    const rightPwd = await req('PUT', '/api/super-admin/plans/starter_99', {
+      token: adminToken,
+      body: {
+        name: 'Starter',
+        price_monthly: 99,
+        features: ['dashboard', 'medicines', 'daily_sales', 'history', 'notifications', 'suppliers'],
+        adminPassword: 'ChangeMe@123!',
+      },
+    });
+    assert.equal(rightPwd.status, 200);
+
+    const unlockedSuppliers = await req('GET', '/api/owner/suppliers', { token: sToken });
+    assert.equal(unlockedSuppliers.status, 200);
+
+    // 5. Admin overrides pharmacy public website template anytime
+    const tplSwitch = await req('PATCH', `/api/super-admin/pharmacies/${d1.json.pharmacy.id}/template`, {
+      token: adminToken,
+      body: { templateId: 'compact_catalog' },
+    });
+    assert.equal(tplSwitch.status, 200);
+    assert.equal(tplSwitch.json.pharmacy.storefront_template, 'compact_catalog');
   });
 });

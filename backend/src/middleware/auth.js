@@ -86,7 +86,7 @@ function requirePasswordUpdated(req, res, next) {
 
 /**
  * Ensures the pharmacy owner has completed their profile (email, license no.,
- * shop registration no., and uploaded encrypted .webp license document)
+ * shop registration no., and uploaded encrypted .webp pharmacist photo)
  * before managing medicines or billing records.
  */
 async function requireProfileCompleted(req, res, next) {
@@ -101,11 +101,42 @@ async function requireProfileCompleted(req, res, next) {
   if (!pharmacy.profile_completed) {
     return res.status(403).json({
       code: 'PROFILE_INCOMPLETE',
-      error: 'Please complete your pharmacy profile (email, shop registration, license number & license document) first.',
+      error: 'Please complete your pharmacy profile (email, shop registration, license number & pharmacist photo) first.',
     });
   }
   req.pharmacy = pharmacy;
   return next();
+}
+
+/**
+ * Enforces plan-based feature gating server-side.
+ * If the pharmacy's current plan does not include `featureKey`, returns 403 FEATURE_LOCKED.
+ */
+function requireFeature(featureKey) {
+  return async (req, res, next) => {
+    try {
+      if (req.user?.role !== 'owner') return next();
+      if (!req.user.pharmacy_id) {
+        return res.status(403).json({ error: 'No pharmacy linked to this account.' });
+      }
+      const pharmacy = req.pharmacy || (await repo.getPharmacyById(req.user.pharmacy_id));
+      if (!pharmacy) return res.status(404).json({ error: 'Pharmacy record not found.' });
+      const access = await repo.buildPharmacyAccessInfo(pharmacy);
+      if (!access.enabledFeatures.includes(featureKey)) {
+        return res.status(403).json({
+          code: 'FEATURE_LOCKED',
+          feature: featureKey,
+          planCode: access.planCode,
+          planName: access.planName,
+          error: `This feature is not included in your current ${access.planName} plan. Contact Admin to upgrade.`,
+        });
+      }
+      req.pharmacyAccess = access;
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  };
 }
 
 module.exports = {
@@ -113,4 +144,5 @@ module.exports = {
   requireRole,
   requirePasswordUpdated,
   requireProfileCompleted,
+  requireFeature,
 };

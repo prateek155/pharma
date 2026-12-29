@@ -5,5 +5,6 @@ void main() {
   testWidgets('Owner app boots cleanly', (WidgetTester tester) async {
     await tester.pumpWidget(const PharmaHubOwnerApp());
     expect(find.byType(PharmaHubOwnerApp), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
   });
 }

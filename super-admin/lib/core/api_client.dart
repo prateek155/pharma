@@ -97,4 +97,12 @@ class AdminApiClient {
     );
     return _handle(res);
   }
+
+  Future<Map<String, dynamic>> delete(String path) async {
+    final res = await http.delete(
+      Uri.parse('${ApiConfig.baseUrl}$path'),
+      headers: _headers(),
+    );
+    return _handle(res);
+  }
 }

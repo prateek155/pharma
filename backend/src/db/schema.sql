@@ -20,8 +20,15 @@ CREATE TABLE IF NOT EXISTS pharmacies (
   pincode VARCHAR(20),
   shop_registration_no VARCHAR(100),
   license_no VARCHAR(100),
-  license_doc_id VARCHAR(120),          -- Reference to Firestore encrypted vault docId
-  shop_photo_doc_id VARCHAR(120),       -- Reference to Firestore encrypted vault docId
+  license_doc_id VARCHAR(120),          -- Reference to Firestore encrypted vault docId (Optional)
+  shop_photo_doc_id VARCHAR(120),       -- Reference to Firestore encrypted vault docId (Optional)
+  pharmacist_photo_doc_id VARCHAR(120), -- Reference to Firestore encrypted vault docId (COMPULSORY)
+  whatsapp_number VARCHAR(20),          -- Owner-configured WhatsApp number for public subdomain icon
+  whatsapp_message VARCHAR(240),        -- Optional default WhatsApp greeting message
+  storefront_template VARCHAR(40) NOT NULL DEFAULT 'classic_blue',
+  plan_code VARCHAR(40) NOT NULL DEFAULT 'starter_99',
+  plan_expires_at TIMESTAMPTZ,
+  is_premium_slug BOOLEAN NOT NULL DEFAULT FALSE,
   app_notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE,
   whatsapp_notifications_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   profile_completed BOOLEAN NOT NULL DEFAULT FALSE,
@@ -62,7 +69,7 @@ CREATE TABLE IF NOT EXISTS document_records (
   id VARCHAR(120) PRIMARY KEY,            -- Matches Firestore encrypted_documents/{docId}
   pharmacy_id UUID NOT NULL REFERENCES pharmacies(id) ON DELETE CASCADE,
   doc_category VARCHAR(40) NOT NULL
-    CHECK (doc_category IN ('license', 'shop_registration', 'shop_photo', 'gst_certificate', 'other')),
+    CHECK (doc_category IN ('license', 'shop_registration', 'shop_photo', 'pharmacist_photo', 'gst_certificate', 'other')),
   storage_backend VARCHAR(30) NOT NULL DEFAULT 'firestore_vault',
   encrypted_format VARCHAR(40) NOT NULL DEFAULT 'aes-256-gcm-webp',
   chunk_count INTEGER NOT NULL DEFAULT 1,
@@ -208,6 +215,33 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_subscriptions_pharmacy ON subscriptions(pharmacy_id, billing_month DESC);
+
+-- 9b. Configurable Subscription Plans & Feature Access (Admin managed)
+CREATE TABLE IF NOT EXISTS plans (
+  code VARCHAR(40) PRIMARY KEY,
+  name VARCHAR(80) NOT NULL,
+  price_monthly NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  description TEXT,
+  features JSONB NOT NULL DEFAULT '[]'::jsonb,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 9c. Admin-Managed Premium Subdomains Pool
+CREATE TABLE IF NOT EXISTS premium_subdomains (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  slug VARCHAR(80) UNIQUE NOT NULL,
+  price NUMERIC(12, 2) NOT NULL DEFAULT 999,
+  billing_cycle VARCHAR(20) NOT NULL DEFAULT 'YEARLY'
+    CHECK (billing_cycle IN ('MONTHLY', 'YEARLY', 'ONE_TIME')),
+  notes TEXT,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
 -- 10. Real-Time Chat Messages (Super Admin <-> Pharmacy Owner)
 CREATE TABLE IF NOT EXISTS chat_messages (
