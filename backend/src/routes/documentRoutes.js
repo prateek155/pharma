@@ -1,5 +1,6 @@
 const express = require('express');
 const multer = require('multer');
+const { cacheDel } = require('../config/redis');
 const repo = require('../db/repository');
 const { authenticate, requirePasswordUpdated } = require('../middleware/auth');
 const {
@@ -53,8 +54,10 @@ router.post('/upload', authenticate, requirePasswordUpdated, upload.single('file
     // Link license / shop photo automatically to pharmacy profile
     if (category === 'license') {
       await repo.updatePharmacyProfile(pharmacyId, { license_doc_id: record.id });
+      await cacheDel(`owner:profile:${pharmacyId}`);
     } else if (category === 'shop_photo') {
       await repo.updatePharmacyProfile(pharmacyId, { shop_photo_doc_id: record.id });
+      await cacheDel(`owner:profile:${pharmacyId}`);
     }
 
     await repo.logAudit({

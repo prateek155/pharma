@@ -1,7 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const env = require('../config/env');
-const { cacheGet, cacheSet, cacheDel } = require('../config/redis');
+const { CACHE_TTL, cacheGet, cacheSet, cacheDel } = require('../config/redis');
 const repo = require('../db/repository');
 const { executeDailySalesSync } = require('../services/dailySalesSyncService');
 const {
@@ -90,7 +90,7 @@ router.get('/profile', async (req, res, next) => {
         : null,
       documents,
     };
-    await cacheSet(cacheKey, payload, 300);
+    await cacheSet(cacheKey, payload, CACHE_TTL.OWNER_PROFILE);
     return res.json(payload);
   } catch (err) {
     return next(err);
@@ -105,7 +105,7 @@ router.put('/profile', requirePasswordUpdated, async (req, res, next) => {
     }
     const updated = await repo.updatePharmacyProfile(req.user.pharmacy_id, parsed.data);
     if (!updated) return res.status(404).json({ error: 'Pharmacy not found.' });
-    await cacheDel(`public:storefront:${updated.slug}`);
+    await cacheDel(`public:pharmacy:${updated.slug}`);
     await cacheDel(`owner:profile:${updated.id}`);
 
     await repo.logAudit({
@@ -157,7 +157,7 @@ router.get('/medicines', async (req, res, next) => {
       lowStockOnly,
     });
     if (!search && !lowStockOnly) {
-      await cacheSet(cacheKey, meds, 300);
+      await cacheSet(cacheKey, meds, CACHE_TTL.OWNER_MEDICINES);
     }
     return res.json({ medicines: meds });
   } catch (err) {
@@ -172,7 +172,7 @@ router.post('/medicines', requirePasswordUpdated, requireProfileCompleted, async
       return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid medicine data.' });
     }
     const med = await repo.createMedicine(req.user.pharmacy_id, parsed.data, req.user.id);
-    await cacheDel(`public:storefront:${req.pharmacy.slug}`);
+    await cacheDel(`public:medicines:${req.pharmacy.slug}`);
     await cacheDel(`owner:medicines:${req.user.pharmacy_id}`);
 
     await repo.logAudit({
@@ -201,7 +201,7 @@ router.put('/medicines/:id', requirePasswordUpdated, requireProfileCompleted, as
     }
     const med = await repo.updateMedicine(req.user.pharmacy_id, req.params.id, parsed.data, req.user.id);
     if (!med) return res.status(404).json({ error: 'Medicine not found.' });
-    await cacheDel(`public:storefront:${req.pharmacy.slug}`);
+    await cacheDel(`public:medicines:${req.pharmacy.slug}`);
     await cacheDel(`owner:medicines:${req.user.pharmacy_id}`);
 
     await repo.logAudit({
@@ -226,7 +226,7 @@ router.delete('/medicines/:id', requirePasswordUpdated, requireProfileCompleted,
   try {
     const med = await repo.deleteMedicine(req.user.pharmacy_id, req.params.id, req.user.id);
     if (!med) return res.status(404).json({ error: 'Medicine not found.' });
-    await cacheDel(`public:storefront:${req.pharmacy.slug}`);
+    await cacheDel(`public:medicines:${req.pharmacy.slug}`);
     await cacheDel(`owner:medicines:${req.user.pharmacy_id}`);
 
     await repo.logAudit({
@@ -266,7 +266,7 @@ router.post('/bills', requirePasswordUpdated, requireProfileCompleted, async (re
       return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid bill data.' });
     }
     const bill = await repo.createBill(req.user.pharmacy_id, parsed.data, req.user.id);
-    await cacheDel(`public:storefront:${req.pharmacy.slug}`);
+    await cacheDel(`public:medicines:${req.pharmacy.slug}`);
     await cacheDel(`owner:medicines:${req.user.pharmacy_id}`);
 
     await repo.logAudit({
@@ -340,7 +340,7 @@ router.post('/medicines/bulk-import', requirePasswordUpdated, requireProfileComp
       const med = await repo.createMedicine(req.user.pharmacy_id, parsed.data, req.user.id);
       created.push(med);
     }
-    await cacheDel(`public:storefront:${req.pharmacy.slug}`);
+    await cacheDel(`public:medicines:${req.pharmacy.slug}`);
     await cacheDel(`owner:medicines:${req.user.pharmacy_id}`);
     await repo.logAudit({
       pharmacyId: req.user.pharmacy_id,
@@ -728,11 +728,19 @@ router.post('/daily-sales/sync-now', requirePasswordUpdated, requireProfileCompl
 // ============================================================================
 router.post('/account/delete-request', async (req, res, next) => {
   try {
+    const pharmacyBefore = await repo.getPharmacyById(req.user.pharmacy_id);
     const deletion = await repo.requestAccountDeletion({
       userId: req.user.id,
       pharmacyId: req.user.pharmacy_id,
       reason: String(req.body?.reason || 'Owner requested permanent account deletion'),
     });
+
+    await cacheDel(`owner:profile:${req.user.pharmacy_id}`);
+    await cacheDel(`owner:medicines:${req.user.pharmacy_id}`);
+    if (pharmacyBefore?.slug) {
+      await cacheDel(`public:pharmacy:${pharmacyBefore.slug}`);
+      await cacheDel(`public:medicines:${pharmacyBefore.slug}`);
+    }
 
     await repo.logAudit({
       pharmacyId: req.user.pharmacy_id,

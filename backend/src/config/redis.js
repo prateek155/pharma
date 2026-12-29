@@ -5,6 +5,13 @@ let redisClient = null;
 let redisDisabledReason = null;
 const memoryCache = new Map();
 
+const CACHE_TTL = Object.freeze({
+  OWNER_PROFILE: 15 * 24 * 60 * 60, // 15 days (1,296,000s) — invalidated on profile/doc/subdomain/delete changes
+  OWNER_MEDICINES: 15 * 60, // 15 minutes (900s) — invalidated on medicine/bill/daily-sales changes
+  PUBLIC_PHARMACY: 24 * 60 * 60, // 24 hours (86,400s) — invalidated on profile/subdomain/delete changes
+  PUBLIC_MEDICINES: 20 * 60, // 20 minutes (1,200s) — invalidated on medicine/bill/daily-sales/subdomain changes
+});
+
 function cleanRedisUrl(raw) {
   return String(raw || '')
     .trim()
@@ -114,4 +121,4 @@ async function cacheDel(patternOrKey) {
   }
 }
 
-module.exports = { getRedisClient, cacheGet, cacheSet, cacheDel };
+module.exports = { CACHE_TTL, getRedisClient, cacheGet, cacheSet, cacheDel };

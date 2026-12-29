@@ -2,7 +2,7 @@ const express = require('express');
 const { z } = require('zod');
 const env = require('../config/env');
 const { getFirebaseServices } = require('../config/firebase');
-const { cacheGet, cacheSet, cacheDel } = require('../config/redis');
+const { CACHE_TTL, cacheGet, cacheSet, cacheDel } = require('../config/redis');
 const repo = require('../db/repository');
 const { authenticate, requireRole } = require('../middleware/auth');
 const {
@@ -232,7 +232,8 @@ router.post('/pharmacies/:id/subdomain', async (req, res, next) => {
         });
       }
       const updated = await repo.setSubdomainStatus(pharmacy.id, 'ACTIVE', req.user.id);
-      await cacheDel(`public:storefront:${pharmacy.slug}`);
+      await cacheDel(`public:pharmacy:${pharmacy.slug}`);
+      await cacheDel(`public:medicines:${pharmacy.slug}`);
       await cacheDel(`owner:profile:${pharmacy.id}`);
 
       await repo.logAudit({
@@ -255,7 +256,8 @@ router.post('/pharmacies/:id/subdomain', async (req, res, next) => {
 
     if (action === 'SUSPEND') {
       const updated = await repo.setSubdomainStatus(pharmacy.id, 'SUSPENDED', req.user.id);
-      await cacheDel(`public:storefront:${pharmacy.slug}`);
+      await cacheDel(`public:pharmacy:${pharmacy.slug}`);
+      await cacheDel(`public:medicines:${pharmacy.slug}`);
       await cacheDel(`owner:profile:${pharmacy.id}`);
       await repo.logAudit({
         pharmacyId: pharmacy.id,
@@ -355,12 +357,69 @@ router.post('/notifications/send-bulk-missed', async (req, res, next) => {
   }
 });
 
-// Complete Pharmacy Details (Profile, Medicine Stats, Weekly History, Audit Logs)
+// Complete Pharmacy Details (reuses shared 15d profile & 15m medicine Redis caches)
 router.get('/pharmacies/:id/details', async (req, res, next) => {
   try {
-    const details = await repo.getPharmacyFullDetails(req.params.id);
-    if (!details) return res.status(404).json({ error: 'Pharmacy not found.' });
-    return res.json(details);
+    const pharmacyId = req.params.id;
+    const profileKey = `owner:profile:${pharmacyId}`;
+    const medsKey = `owner:medicines:${pharmacyId}`;
+
+    let cachedProfile = await cacheGet(profileKey);
+    const profileCached = Boolean(cachedProfile);
+    if (!cachedProfile) {
+      const pharmacy = await repo.getPharmacyById(pharmacyId);
+      if (!pharmacy) return res.status(404).json({ error: 'Pharmacy not found.' });
+      const documents = await repo.listPharmacyDocuments(pharmacyId);
+      cachedProfile = {
+        pharmacy: {
+          ...pharmacy,
+          public_url: `https://${pharmacy.slug}.${env.appDomain}`,
+        },
+        documents,
+      };
+      await cacheSet(profileKey, cachedProfile, CACHE_TTL.OWNER_PROFILE);
+    }
+
+    let medicines = await cacheGet(medsKey);
+    const medicinesCached = Boolean(medicines);
+    if (!medicines) {
+      medicines = await repo.listMedicines(pharmacyId);
+      await cacheSet(medsKey, medicines, CACHE_TTL.OWNER_MEDICINES);
+    }
+
+    const [owner, weeklyHistory, recentAuditLogs, subscriptions, notifications] = await Promise.all([
+      repo.getPharmacyOwnerUser(pharmacyId),
+      repo.getPharmacyWeeklyHistory(pharmacyId, 24),
+      repo.listAuditLogs({ pharmacyId, limit: 30 }),
+      repo.listSubscriptions(pharmacyId),
+      repo.listPharmacyNotifications(pharmacyId, 20),
+    ]);
+
+    const nowMs = Date.now();
+    const soonMs = nowMs + 30 * 86400000;
+    const expiringSoonCount = medicines.filter((m) => {
+      if (!m.expiry_date) return false;
+      const t = new Date(m.expiry_date).getTime();
+      return t >= nowMs && t <= soonMs;
+    }).length;
+
+    return res.json({
+      pharmacy: cachedProfile.pharmacy,
+      owner: repo.sanitizeUser ? repo.sanitizeUser(owner) : owner,
+      medicineStats: {
+        totalMedicines: medicines.length,
+        totalUnitsInStock: medicines.reduce((s, m) => s + Number(m.quantity || 0), 0),
+        lowStockCount: medicines.filter((m) => Number(m.quantity) <= Number(m.low_stock_threshold)).length,
+        expiringSoonCount,
+      },
+      medicines: medicines.slice(0, 50),
+      weeklyHistory,
+      recentAuditLogs,
+      subscriptions,
+      notifications,
+      documents: cachedProfile.documents,
+      cache: { profileCached, medicinesCached },
+    });
   } catch (err) {
     return next(err);
   }

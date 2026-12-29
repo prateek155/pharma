@@ -259,15 +259,61 @@ describe('PharmaHub End-to-End SaaS Lifecycle', () => {
     assert.equal(release.status, 200);
     assert.equal(release.json.pharmacy.subdomain_status, 'ACTIVE');
 
-    // Public read-only catalog works
+    // Public read-only catalog works & uses independent split Redis caches (24h pharmacy, 20m medicines)
+    const { CACHE_TTL } = require('../src/config/redis');
+    assert.equal(CACHE_TTL.OWNER_PROFILE, 15 * 24 * 60 * 60);
+    assert.equal(CACHE_TTL.OWNER_MEDICINES, 15 * 60);
+    assert.equal(CACHE_TTL.PUBLIC_PHARMACY, 24 * 60 * 60);
+    assert.equal(CACHE_TTL.PUBLIC_MEDICINES, 20 * 60);
+
     const pubGet = await req('GET', `/api/public/storefront/${createdPharmacy.slug}`);
     assert.equal(pubGet.status, 200);
     assert.equal(pubGet.json.readOnly, true);
     assert.equal(pubGet.json.pharmacy.licenseNo, 'DL-21B-2026-8812');
     assert.equal(pubGet.json.medicines.length, 1);
-    // Must not expose private email or docs
+    assert.equal(pubGet.json.cache.pharmacyCached, false);
+    assert.equal(pubGet.json.cache.medicinesCached, false);
+    // Must not expose private email, internal DB id, or docs
     assert.equal(pubGet.json.pharmacy.email, undefined);
     assert.equal(pubGet.json.pharmacy.license_doc_id, undefined);
+    assert.equal(pubGet.json.pharmacy.pharmacyId, undefined);
+
+    // Second call hits BOTH public:pharmacy:<slug> and public:medicines:<slug>
+    const pubGetCached = await req('GET', `/api/public/storefront/${createdPharmacy.slug}`);
+    assert.equal(pubGetCached.status, 200);
+    assert.equal(pubGetCached.json.cached, true);
+    assert.equal(pubGetCached.json.cache.pharmacyCached, true);
+    assert.equal(pubGetCached.json.cache.medicinesCached, true);
+
+    // Owner profile cache (15d) warms on first GET, hits on second GET, and invalidates cleanly on PUT
+    const ownerProf1 = await req('GET', '/api/owner/profile', { token: ownerToken });
+    assert.equal(ownerProf1.status, 200);
+    assert.equal(Boolean(ownerProf1.json.cached), false);
+    const ownerProf2 = await req('GET', '/api/owner/profile', { token: ownerToken });
+    assert.equal(ownerProf2.status, 200);
+    assert.equal(ownerProf2.json.cached, true);
+
+    const profUpdate = await req('PUT', '/api/owner/profile', {
+      token: ownerToken,
+      body: {
+        email: 'suresh@shreerammedical.in',
+        address: '15 Lake Palace Road',
+        pincode: '313001',
+        shop_registration_no: 'RJ-UDR-9012',
+        license_no: 'DL-21B-2026-8812',
+        license_doc_id: createdDocId,
+        app_notifications_enabled: true,
+        whatsapp_notifications_enabled: true,
+      },
+    });
+    assert.equal(profUpdate.status, 200);
+
+    // After profile update: public:pharmacy:<slug> refreshes, while public:medicines:<slug> stays cached!
+    const pubAfterProfile = await req('GET', `/api/public/storefront/${createdPharmacy.slug}`);
+    assert.equal(pubAfterProfile.status, 200);
+    assert.equal(pubAfterProfile.json.pharmacy.address, '15 Lake Palace Road');
+    assert.equal(pubAfterProfile.json.cache.pharmacyCached, false);
+    assert.equal(pubAfterProfile.json.cache.medicinesCached, true);
 
     // Public write MUST be strictly blocked
     const pubPost = await req('POST', `/api/public/storefront/${createdPharmacy.slug}`, {
@@ -469,10 +515,27 @@ describe('PharmaHub End-to-End SaaS Lifecycle', () => {
     const supList2 = await req('GET', '/api/owner/suppliers', { token: ownerToken });
     assert.equal(supList2.json.cached, true);
 
+    // Adding a medicine invalidates public:medicines:<slug> while public:pharmacy:<slug> stays cached!
+    const pubAfterMed = await req('GET', `/api/public/storefront/${createdPharmacy.slug}`);
+    assert.equal(pubAfterMed.status, 200);
+    assert.equal(pubAfterMed.json.cache.pharmacyCached, true);
+    assert.equal(pubAfterMed.json.cache.medicinesCached, false);
+    assert.equal(pubAfterMed.json.medicines.length, 3);
+
     const meds1 = await req('GET', '/api/owner/medicines', { token: ownerToken });
     assert.equal(meds1.status, 200);
     const meds2 = await req('GET', '/api/owner/medicines', { token: ownerToken });
     assert.equal(meds2.json.cached, true);
+
+    // Super Admin pharmacy details reuses shared 15d owner:profile & 15m owner:medicines caches
+    const adminProfWarm = await req('GET', '/api/owner/profile', { token: ownerToken });
+    assert.equal(adminProfWarm.status, 200);
+    const sharedCacheDetails = await req('GET', `/api/super-admin/pharmacies/${createdPharmacy.id}/details`, {
+      token: adminToken,
+    });
+    assert.equal(sharedCacheDetails.status, 200);
+    assert.equal(sharedCacheDetails.json.cache.profileCached, true);
+    assert.equal(sharedCacheDetails.json.cache.medicinesCached, true);
 
     const stf = await req('POST', '/api/owner/staff', {
       token: ownerToken,
@@ -695,12 +758,18 @@ describe('PharmaHub End-to-End SaaS Lifecycle', () => {
     const availRestored = await req('GET', '/api/owner/daily-sales/medicines', { token: ownerToken });
     assert.equal(availRestored.json.medicines.find((m) => m.id === med2Id).available_qty, 100);
 
-    // Permanent delete disables owner access completely
+    // Permanent delete disables owner access completely & clears Redis caches
     const del = await req('POST', '/api/owner/account/delete-request', {
       token: ownerToken,
       body: { reason: 'Testing permanent deletion' },
     });
     assert.equal(del.status, 200);
+
+    const { cacheGet } = require('../src/config/redis');
+    assert.equal(await cacheGet(`owner:profile:${createdPharmacy.id}`), null);
+    assert.equal(await cacheGet(`owner:medicines:${createdPharmacy.id}`), null);
+    assert.equal(await cacheGet(`public:pharmacy:${createdPharmacy.slug}`), null);
+    assert.equal(await cacheGet(`public:medicines:${createdPharmacy.slug}`), null);
 
     const blockedAfterDelete = await req('GET', '/api/owner/dashboard', { token: ownerToken });
     assert.equal(blockedAfterDelete.status, 401);

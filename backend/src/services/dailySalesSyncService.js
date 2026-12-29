@@ -40,7 +40,7 @@ async function executeDailySalesSync({
 
   for (const ph of result.affectedPharmacies) {
     if (ph.slug) {
-      await cacheDel(`public:storefront:${ph.slug}`).catch(() => {});
+      await cacheDel(`public:medicines:${ph.slug}`).catch(() => {});
     }
     await cacheDel(`owner:medicines:${ph.pharmacyId}`).catch(() => {});
 

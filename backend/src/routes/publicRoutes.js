@@ -1,7 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const env = require('../config/env');
-const { cacheGet, cacheSet } = require('../config/redis');
+const { CACHE_TTL, cacheGet, cacheSet } = require('../config/redis');
 const repo = require('../db/repository');
 
 const router = express.Router();
@@ -59,59 +59,87 @@ async function handleReadOnlyStorefront(req, res, next) {
     const slug = String(req.params.slug || req.pharmacySubdomainSlug || '').trim().toLowerCase();
     if (!slug) return res.status(400).json({ error: 'Pharmacy subdomain slug is required.' });
 
-    const cacheKey = `public:storefront:${slug}`;
+    const pharmacyCacheKey = `public:pharmacy:${slug}`;
+    const medicinesCacheKey = `public:medicines:${slug}`;
     const search = String(req.query.search || '').trim();
 
+    let pharmacyCached = false;
+    let medicinesCached = false;
+
+    let cachedPharmacyEntry = await cacheGet(pharmacyCacheKey);
+    if (cachedPharmacyEntry) {
+      pharmacyCached = true;
+    } else {
+      const pharmacy = await repo.getPharmacyBySlug(slug);
+      if (!pharmacy || pharmacy.subdomain_status !== 'ACTIVE' || !pharmacy.is_active) {
+        return res.status(404).json({
+          error: 'This pharmacy public page is not released or currently unavailable.',
+        });
+      }
+
+      cachedPharmacyEntry = {
+        pharmacyId: pharmacy.id,
+        fallbackUpdatedAt: pharmacy.updated_at,
+        publicPharmacy: {
+          name: pharmacy.name,
+          slug: pharmacy.slug,
+          publicUrl: `https://${pharmacy.slug}.${env.appDomain}`,
+          ownerName: pharmacy.owner_name,
+          contactNo: pharmacy.contact_no,
+          address: pharmacy.address,
+          city: pharmacy.city,
+          state: pharmacy.state,
+          pincode: pharmacy.pincode,
+          shopRegistrationNo: pharmacy.shop_registration_no,
+          licenseNo: pharmacy.license_no,
+          verified: Boolean(pharmacy.profile_completed),
+          releasedAt: pharmacy.subdomain_released_at,
+        },
+      };
+      await cacheSet(pharmacyCacheKey, cachedPharmacyEntry, CACHE_TTL.PUBLIC_PHARMACY);
+    }
+
+    let medicineBundle = null;
     if (!search) {
-      const cached = await cacheGet(cacheKey);
-      if (cached) {
-        return res.json({ ...cached, cached: true });
+      medicineBundle = await cacheGet(medicinesCacheKey);
+      if (medicineBundle) {
+        medicinesCached = true;
       }
     }
 
-    const pharmacy = await repo.getPharmacyBySlug(slug);
-    if (!pharmacy || pharmacy.subdomain_status !== 'ACTIVE' || !pharmacy.is_active) {
-      return res.status(404).json({
-        error: 'This pharmacy public page is not released or currently unavailable.',
+    if (!medicineBundle) {
+      const medicines = await repo.listMedicines(cachedPharmacyEntry.pharmacyId, {
+        search,
+        publicOnly: true,
       });
+      const history = await repo.getPharmacyWeeklyHistory(cachedPharmacyEntry.pharmacyId, 1);
+      medicineBundle = {
+        lastUpdatedAt: history[0]?.last_updated_at || cachedPharmacyEntry.fallbackUpdatedAt,
+        summary: {
+          totalMedicines: medicines.length,
+          inStockCount: medicines.filter((m) => Number(m.quantity) > 0).length,
+        },
+        medicines,
+      };
+      if (!search) {
+        await cacheSet(medicinesCacheKey, medicineBundle, CACHE_TTL.PUBLIC_MEDICINES);
+      }
     }
 
-    const medicines = await repo.listMedicines(pharmacy.id, {
-      search,
-      publicOnly: true,
-    });
-    const history = await repo.getPharmacyWeeklyHistory(pharmacy.id, 1);
-
-    const payload = {
+    return res.json({
       readOnly: true,
       pharmacy: {
-        name: pharmacy.name,
-        slug: pharmacy.slug,
-        publicUrl: `https://${pharmacy.slug}.${env.appDomain}`,
-        ownerName: pharmacy.owner_name,
-        contactNo: pharmacy.contact_no,
-        address: pharmacy.address,
-        city: pharmacy.city,
-        state: pharmacy.state,
-        pincode: pharmacy.pincode,
-        shopRegistrationNo: pharmacy.shop_registration_no,
-        licenseNo: pharmacy.license_no,
-        verified: Boolean(pharmacy.profile_completed),
-        lastUpdatedAt: history[0]?.last_updated_at || pharmacy.updated_at,
-        releasedAt: pharmacy.subdomain_released_at,
+        ...cachedPharmacyEntry.publicPharmacy,
+        lastUpdatedAt: medicineBundle.lastUpdatedAt,
       },
-      summary: {
-        totalMedicines: medicines.length,
-        inStockCount: medicines.filter((m) => Number(m.quantity) > 0).length,
+      summary: medicineBundle.summary,
+      medicines: medicineBundle.medicines,
+      cached: pharmacyCached && medicinesCached,
+      cache: {
+        pharmacyCached,
+        medicinesCached,
       },
-      medicines,
-    };
-
-    if (!search) {
-      await cacheSet(cacheKey, payload, 120);
-    }
-
-    return res.json(payload);
+    });
   } catch (err) {
     return next(err);
   }
