@@ -431,19 +431,27 @@ async function createPharmacyWithOwner({
   contactNo,
   city,
   stateName,
-  loginId,
+  email = null,
+  loginId = null,
   password,
   firebaseUid = null,
   createdBy = null,
 }) {
   const passwordHash = await bcrypt.hash(password, 12);
-  const normalizedLogin = loginId.trim().toLowerCase();
+  const normalizedEmail = String(email || loginId || '').trim().toLowerCase();
+  const normalizedLogin = normalizedEmail;
   const deadline = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
   if (useMock()) {
     const { state, uuid, uniqueSlug } = getMock();
-    if (state.users.some((u) => u.login_id.toLowerCase() === normalizedLogin)) {
-      const err = new Error('Login ID already exists.');
+    if (
+      state.users.some(
+        (u) =>
+          u.login_id.toLowerCase() === normalizedLogin ||
+          (u.email && u.email.toLowerCase() === normalizedEmail)
+      )
+    ) {
+      const err = new Error('An account with this email already exists.');
       err.statusCode = 409;
       throw err;
     }
@@ -453,7 +461,7 @@ async function createPharmacyWithOwner({
       slug: uniqueSlug(name),
       owner_name: ownerName.trim(),
       contact_no: contactNo.trim(),
-      email: null,
+      email: normalizedEmail,
       address: null,
       city: city.trim(),
       state: stateName.trim(),
@@ -478,7 +486,7 @@ async function createPharmacyWithOwner({
       id: uuid(),
       firebase_uid: firebaseUid,
       login_id: normalizedLogin,
-      email: null,
+      email: normalizedEmail,
       password_hash: passwordHash,
       full_name: ownerName.trim(),
       phone: contactNo.trim(),
@@ -509,19 +517,19 @@ async function createPharmacyWithOwner({
     }
 
     const pharmaRes = await client.query(
-      `INSERT INTO pharmacies (name, slug, owner_name, contact_no, city, state, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)
+      `INSERT INTO pharmacies (name, slug, owner_name, contact_no, email, city, state, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
        RETURNING *`,
-      [name.trim(), slug, ownerName.trim(), contactNo.trim(), city.trim(), stateName.trim(), createdBy]
+      [name.trim(), slug, ownerName.trim(), contactNo.trim(), normalizedEmail, city.trim(), stateName.trim(), createdBy]
     );
     const pharmacy = pharmaRes.rows[0];
 
     const userRes = await client.query(
       `INSERT INTO users
-         (firebase_uid, login_id, password_hash, full_name, phone, role, pharmacy_id, must_change_password, password_change_deadline)
-       VALUES ($1,$2,$3,$4,$5,'owner',$6,TRUE,$7)
+         (firebase_uid, login_id, email, password_hash, full_name, phone, role, pharmacy_id, must_change_password, password_change_deadline)
+       VALUES ($1,$2,$3,$4,$5,$6,'owner',$7,TRUE,$8)
        RETURNING *`,
-      [firebaseUid, normalizedLogin, passwordHash, ownerName.trim(), contactNo.trim(), pharmacy.id, deadline]
+      [firebaseUid, normalizedLogin, normalizedEmail, passwordHash, ownerName.trim(), contactNo.trim(), pharmacy.id, deadline]
     );
 
     return { pharmacy, owner: sanitizeUser(userRes.rows[0]) };

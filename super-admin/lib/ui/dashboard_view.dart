@@ -63,6 +63,20 @@ class _DashboardViewState extends State<DashboardView> {
     return 'Good Evening';
   }
 
+  String _formatAuditTimestamp(String? iso) {
+    if (iso == null || iso.isEmpty) return '';
+    final dt = DateTime.tryParse(iso)?.toLocal();
+    if (dt == null) return '';
+    final now = DateTime.now();
+    final diff = now.difference(dt);
+    if (diff.inMinutes < 1) return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    final sameDay =
+        dt.year == now.year && dt.month == now.month && dt.day == now.day;
+    if (sameDay) return 'Today, ${DateFormat('hh:mm a').format(dt)}';
+    return DateFormat('dd MMM, hh:mm a').format(dt);
+  }
+
   Future<void> _openCompleteReportDialog() async {
     showDialog<void>(
       context: context,
@@ -632,6 +646,16 @@ class _DashboardViewState extends State<DashboardView> {
                                       style: const TextStyle(
                                           fontSize: 11,
                                           color: TwColors.slate500)),
+                                  trailing: Text(
+                                    _formatAuditTimestamp(
+                                        l['created_at']?.toString()),
+                                    textAlign: TextAlign.right,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: TwColors.slate400,
+                                    ),
+                                  ),
                                 );
                               },
                             ),

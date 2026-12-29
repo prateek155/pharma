@@ -90,7 +90,7 @@ class _PharmaHubSuperAdminAppState extends State<PharmaHubSuperAdminApp> {
     }
 
     return MaterialApp(
-      title: 'PharmaHub — Super Admin Console',
+      title: 'Pharma Admin',
       debugShowCheckedModeBanner: false,
       theme: buildSuperAdminTheme(),
       home: home,

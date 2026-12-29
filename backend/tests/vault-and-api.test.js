@@ -155,13 +155,16 @@ describe('PharmaHub End-to-End SaaS Lifecycle', () => {
         contactNo: '+91 9829011223',
         city: 'Udaipur',
         state: 'Rajasthan',
-        loginId: 'shreeram-owner',
+        email: 'suresh@shreerammedical.in',
         password: 'TempPassword@1',
       },
     });
     assert.equal(res.status, 201);
     createdPharmacy = res.json.pharmacy;
     assert.equal(createdPharmacy.slug, 'shree-ram-medical-store');
+    assert.equal(createdPharmacy.email, 'suresh@shreerammedical.in');
+    assert.equal(res.json.owner.login_id, 'suresh@shreerammedical.in');
+    assert.equal(res.json.owner.email, 'suresh@shreerammedical.in');
     assert.equal(createdPharmacy.subdomain_status, 'PENDING');
     assert.equal(res.json.owner.must_change_password, true);
     assert.ok(res.json.owner.password_change_deadline);
@@ -169,7 +172,7 @@ describe('PharmaHub End-to-End SaaS Lifecycle', () => {
 
   test('Owner is blocked from adding medicine until password changed AND profile completed', async () => {
     const login = await req('POST', '/api/auth/login', {
-      body: { loginId: 'shreeram-owner', password: 'TempPassword@1' },
+      body: { loginId: 'suresh@shreerammedical.in', password: 'TempPassword@1' },
     });
     assert.equal(login.status, 200);
     assert.equal(login.json.gates.mustChangePassword, true);

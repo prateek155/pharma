@@ -165,8 +165,8 @@ class TwBadge extends StatelessWidget {
   }
 }
 
-/// Polished rounded dropdown with soft blue border & rounded popup menu.
-class TwDropdown<T> extends StatelessWidget {
+/// Attached same-width rounded dropdown matching the top-bar account menu style.
+class TwDropdown<T> extends StatefulWidget {
   const TwDropdown({
     super.key,
     required this.value,
@@ -185,47 +185,193 @@ class TwDropdown<T> extends StatelessWidget {
   final IconData icon;
 
   @override
-  Widget build(BuildContext context) {
-    final control = Container(
-      height: 42,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: TwColors.slate200),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x0A0F1E3A),
-            blurRadius: 8,
-            offset: Offset(0, 2),
+  State<TwDropdown<T>> createState() => _TwDropdownState<T>();
+}
+
+class _TwDropdownState<T> extends State<TwDropdown<T>> {
+  final LayerLink _link = LayerLink();
+  final GlobalKey _triggerKey = GlobalKey();
+  OverlayEntry? _entry;
+  bool _open = false;
+
+  void _toggle() {
+    if (_open) {
+      _close();
+    } else {
+      _show();
+    }
+  }
+
+  void _close() {
+    _entry?.remove();
+    _entry = null;
+    if (mounted && _open) setState(() => _open = false);
+  }
+
+  void _show() {
+    final box = _triggerKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final size = box.size;
+    final menuHeight = (widget.items.length * 42.0).clamp(42.0, 260.0);
+
+    _entry = OverlayEntry(
+      builder: (_) => Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _close,
+            ),
+          ),
+          CompositedTransformFollower(
+            link: _link,
+            showWhenUnlinked: false,
+            offset: Offset(0, size.height - 1),
+            child: Material(
+              color: Colors.transparent,
+              child: Container(
+                width: size.width,
+                constraints: BoxConstraints(maxHeight: menuHeight),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius:
+                      BorderRadius.vertical(bottom: Radius.circular(14)),
+                  border: Border(
+                    left: BorderSide(color: TwColors.slate200),
+                    right: BorderSide(color: TwColors.slate200),
+                    bottom: BorderSide(color: TwColors.slate200),
+                    top: BorderSide(color: TwColors.slate100),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Color(0x180F172A),
+                      blurRadius: 16,
+                      offset: Offset(0, 10),
+                    ),
+                  ],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: ListView.separated(
+                  padding: EdgeInsets.zero,
+                  shrinkWrap: true,
+                  itemCount: widget.items.length,
+                  separatorBuilder: (_, __) =>
+                      const Divider(height: 1, color: TwColors.slate100),
+                  itemBuilder: (_, i) {
+                    final item = widget.items[i];
+                    final selected = item.value == widget.value;
+                    return _TwDropdownOptionRow(
+                      selected: selected,
+                      child: item.child,
+                      onTap: () {
+                        _close();
+                        widget.onChanged(item.value);
+                      },
+                    );
+                  },
+                ),
+              ),
+            ),
           ),
         ],
       ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<T>(
-          value: value,
-          isExpanded: width != null,
-          borderRadius: BorderRadius.circular(14),
-          dropdownColor: Colors.white,
-          elevation: 6,
-          icon: Icon(icon, color: TwColors.blue600, size: 20),
-          style: const TextStyle(
-            color: TwColors.navy900,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
+    );
+    Overlay.of(context, rootOverlay: true).insert(_entry!);
+    setState(() => _open = true);
+  }
+
+  @override
+  void dispose() {
+    _entry?.remove();
+    _entry = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selectedItem = widget.items.cast<DropdownMenuItem<T>?>().firstWhere(
+          (i) => i?.value == widget.value,
+          orElse: () => widget.items.isNotEmpty ? widget.items.first : null,
+        );
+
+    final control = CompositedTransformTarget(
+      link: _link,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: _toggle,
+          child: Container(
+            key: _triggerKey,
+            height: 42,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: _open
+                  ? const BorderRadius.vertical(top: Radius.circular(14))
+                  : BorderRadius.circular(14),
+              border: _open
+                  ? const Border(
+                      top: BorderSide(color: TwColors.slate200),
+                      left: BorderSide(color: TwColors.slate200),
+                      right: BorderSide(color: TwColors.slate200),
+                    )
+                  : Border.all(color: TwColors.slate200),
+              boxShadow: _open
+                  ? const []
+                  : const [
+                      BoxShadow(
+                        color: Color(0x0A0F1E3A),
+                        blurRadius: 8,
+                        offset: Offset(0, 2),
+                      ),
+                    ],
+            ),
+            child: Row(
+              mainAxisSize:
+                  widget.width != null ? MainAxisSize.max : MainAxisSize.min,
+              children: [
+                if (widget.width != null)
+                  Expanded(
+                    child: DefaultTextStyle(
+                      style: const TextStyle(
+                        color: TwColors.navy900,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                      child: selectedItem?.child ?? const SizedBox.shrink(),
+                    ),
+                  )
+                else
+                  DefaultTextStyle(
+                    style: const TextStyle(
+                      color: TwColors.navy900,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    child: selectedItem?.child ?? const SizedBox.shrink(),
+                  ),
+                const SizedBox(width: 6),
+                AnimatedRotation(
+                  turns: _open ? 0.5 : 0.0,
+                  duration: const Duration(milliseconds: 160),
+                  child: Icon(widget.icon, color: TwColors.slate500, size: 19),
+                ),
+              ],
+            ),
           ),
-          items: items,
-          onChanged: onChanged,
         ),
       ),
     );
 
-    if (label == null) {
-      return width != null ? SizedBox(width: width, child: control) : control;
+    if (widget.label == null) {
+      return widget.width != null
+          ? SizedBox(width: widget.width, child: control)
+          : control;
     }
 
     return SizedBox(
-      width: width,
+      width: widget.width,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -233,7 +379,7 @@ class TwDropdown<T> extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(left: 4, bottom: 4),
             child: Text(
-              label!,
+              widget.label!,
               style: const TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
@@ -243,6 +389,68 @@ class TwDropdown<T> extends StatelessWidget {
           ),
           control,
         ],
+      ),
+    );
+  }
+}
+
+class _TwDropdownOptionRow extends StatefulWidget {
+  const _TwDropdownOptionRow({
+    required this.selected,
+    required this.child,
+    required this.onTap,
+  });
+
+  final bool selected;
+  final Widget child;
+  final VoidCallback onTap;
+
+  @override
+  State<_TwDropdownOptionRow> createState() => _TwDropdownOptionRowState();
+}
+
+class _TwDropdownOptionRowState extends State<_TwDropdownOptionRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = _hovered
+        ? TwColors.teal50
+        : widget.selected
+            ? const Color(0xFFF3FAF9)
+            : Colors.white;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          color: bg,
+          child: Row(
+            children: [
+              Expanded(
+                child: DefaultTextStyle(
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight:
+                        widget.selected ? FontWeight.w700 : FontWeight.w500,
+                    color: (widget.selected || _hovered)
+                        ? TwColors.teal700
+                        : TwColors.slate800,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                  child: widget.child,
+                ),
+              ),
+              if (widget.selected)
+                const Icon(Icons.check_rounded,
+                    size: 15, color: TwColors.teal700),
+            ],
+          ),
+        ),
       ),
     );
   }

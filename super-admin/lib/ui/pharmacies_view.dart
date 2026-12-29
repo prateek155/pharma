@@ -110,7 +110,7 @@ class _PharmaciesViewState extends State<PharmaciesView> {
     final phoneCtrl = TextEditingController();
     final cityCtrl = TextEditingController();
     final stateCtrl = TextEditingController();
-    final loginCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
     final passCtrl = TextEditingController();
     final formKey = GlobalKey<FormState>();
     bool creating = false;
@@ -152,7 +152,25 @@ class _PharmaciesViewState extends State<PharmaciesView> {
                         Expanded(child: _field(stateCtrl, 'State *', 'Rajasthan')),
                       ],
                     ),
-                    _field(loginCtrl, 'Owner Login ID *', 'gupta-owner'),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: TextFormField(
+                        controller: emailCtrl,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: const InputDecoration(
+                          labelText: 'Owner Email ID * (Used as Login ID)',
+                          hintText: 'owner@pharmacy.com',
+                        ),
+                        validator: (v) {
+                          final s = (v ?? '').trim();
+                          if (s.isEmpty) return 'Email is required';
+                          if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(s)) {
+                            return 'Enter a valid email address';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
                     _field(passCtrl, 'Temporary Password * (min 6 chars)', 'Temp@123!'),
                   ],
                 ),
@@ -177,7 +195,7 @@ class _PharmaciesViewState extends State<PharmaciesView> {
                           'contactNo': phoneCtrl.text.trim(),
                           'city': cityCtrl.text.trim(),
                           'state': stateCtrl.text.trim(),
-                          'loginId': loginCtrl.text.trim(),
+                          'email': emailCtrl.text.trim().toLowerCase(),
                           'password': passCtrl.text,
                         });
                         if (ctx.mounted) Navigator.pop(ctx, true);
@@ -355,13 +373,17 @@ class _PharmaciesViewState extends State<PharmaciesView> {
         ),
         const SizedBox(height: 18),
 
-        // Search + Status Pills + State/City/Sort Dropdowns Card
+        // SINGLE UNIFIED ROUNDED CARD: Filters + Pharmacy Rows + Embedded Pagination
         Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
                 Wrap(
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.center,
@@ -483,63 +505,69 @@ class _PharmaciesViewState extends State<PharmaciesView> {
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 16),
+              const Divider(height: 1),
 
-        if (_error != null)
-          Text(_error!, style: const TextStyle(color: TwColors.rose600)),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                  child: Text(_error!,
+                      style: const TextStyle(color: TwColors.rose600)),
+                ),
 
-        if (_loading)
-          const TwSkeletonTable(rows: 6)
-        else if (_pharmacies.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(32),
-              child: Center(
-                child: Text('No pharmacies matched your filters.',
-                    style: TextStyle(color: TwColors.slate500)),
-              ),
-            ),
-          )
-        else
-          ..._pharmacies.map((raw) {
-            final p = raw as Map<String, dynamic>;
-            final status = p['subdomain_status']?.toString() ?? 'PENDING';
-            final pwdOk = p['must_change_password'] != true;
-            final completed = p['profile_completed'] == true;
-            final readiness = (pwdOk ? 50 : 0) + (completed ? 50 : 0);
-            final slug = p['slug']?.toString() ?? '';
-            final subdomainText = '$slug.pharmahub.in';
-            final previewUrl = '${ApiConfig.baseUrl}/p/$slug';
+              if (_loading)
+                const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: TwSkeletonTable(rows: 6),
+                )
+              else if (_pharmacies.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Center(
+                    child: Text('No pharmacies matched your filters.',
+                        style: TextStyle(color: TwColors.slate500)),
+                  ),
+                )
+              else
+                ..._pharmacies.asMap().entries.map((entry) {
+                  final idx = entry.key;
+                  final p = entry.value as Map<String, dynamic>;
+                  final status = p['subdomain_status']?.toString() ?? 'PENDING';
+                  final pwdOk = p['must_change_password'] != true;
+                  final completed = p['profile_completed'] == true;
+                  final readiness = (pwdOk ? 50 : 0) + (completed ? 50 : 0);
+                  final slug = p['slug']?.toString() ?? '';
+                  final subdomainText = '$slug.pharmahub.in';
+                  final previewUrl = '${ApiConfig.baseUrl}/p/$slug';
 
-            return Card(
-              margin: const EdgeInsets.only(bottom: 12),
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: LayoutBuilder(
-                  builder: (_, c) {
-                    final wide = c.maxWidth >= 780;
+                  return Column(
+                    children: [
+                      if (idx > 0) const Divider(height: 1),
+                      Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: LayoutBuilder(
+                          builder: (_, c) {
+                            final wide = c.maxWidth >= 780;
 
-                    final leftInfo = Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Wrap(
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: [
-                            Text(
-                              p['name']?.toString() ?? '',
-                              style: const TextStyle(
-                                fontSize: 16.5,
-                                fontWeight: FontWeight.w800,
-                                color: TwColors.slate900,
-                              ),
-                            ),
-                            TwBadge(
-                              label: status,
-                              color: status == 'ACTIVE'
-                                  ? TwColors.emerald700
+                            final leftInfo = Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  children: [
+                                    Text(
+                                      p['name']?.toString() ?? '',
+                                      style: const TextStyle(
+                                        fontSize: 16.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: TwColors.slate900,
+                                      ),
+                                    ),
+                                    TwBadge(
+                                      label: status,
+                                      color: status == 'ACTIVE'
+                                          ? TwColors.emerald700
                                   : status == 'SUSPENDED'
                                       ? TwColors.rose700
                                       : TwColors.amber700,
@@ -771,25 +799,30 @@ class _PharmaciesViewState extends State<PharmaciesView> {
                   },
                 ),
               ),
-            );
-          }),
+                    ],
+                  );
+                }),
 
-        TwPaginationBar(
-          page: _page,
-          totalPages: _totalPages,
-          totalItems: _total,
-          limit: _limit,
-          onPageChanged: (p) {
-            setState(() => _page = p);
-            _load();
-          },
-          onLimitChanged: (l) {
-            setState(() {
-              _limit = l;
-              _page = 1;
-            });
-            _load();
-          },
+              TwPaginationBar(
+                embedded: true,
+                page: _page,
+                totalPages: _totalPages,
+                totalItems: _total,
+                limit: _limit,
+                onPageChanged: (p) {
+                  setState(() => _page = p);
+                  _load();
+                },
+                onLimitChanged: (l) {
+                  setState(() {
+                    _limit = l;
+                    _page = 1;
+                  });
+                  _load();
+                },
+              ),
+            ],
+          ),
         ),
       ],
     );

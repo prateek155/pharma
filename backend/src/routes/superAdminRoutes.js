@@ -20,7 +20,7 @@ const createPharmacySchema = z.object({
   contactNo: z.string().min(6).max(30),
   city: z.string().min(2).max(100),
   state: z.string().min(2).max(100),
-  loginId: z.string().min(3).max(120),
+  email: z.string().trim().email('Please enter a valid owner email address.').max(160),
   password: z.string().min(6).max(128),
 });
 
@@ -163,17 +163,15 @@ router.post('/pharmacies', async (req, res, next) => {
       return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid pharmacy details.' });
     }
     const input = parsed.data;
+    const normalizedEmail = input.email.trim().toLowerCase();
 
     // Optional Firebase Auth user creation when Firebase Admin is configured
     let firebaseUid = null;
     const { auth } = getFirebaseServices();
     if (auth) {
-      const syntheticEmail = input.loginId.includes('@')
-        ? input.loginId.toLowerCase()
-        : `${input.loginId.toLowerCase().replace(/[^a-z0-9]/g, '')}@accounts.${env.appDomain}`;
       try {
         const fbUser = await auth.createUser({
-          email: syntheticEmail,
+          email: normalizedEmail,
           password: input.password,
           displayName: input.ownerName,
         });
@@ -190,7 +188,8 @@ router.post('/pharmacies', async (req, res, next) => {
       contactNo: input.contactNo,
       city: input.city,
       stateName: input.state,
-      loginId: input.loginId,
+      email: normalizedEmail,
+      loginId: normalizedEmail,
       password: input.password,
       firebaseUid,
       createdBy: req.user.id,
@@ -204,8 +203,8 @@ router.post('/pharmacies', async (req, res, next) => {
       action: 'PHARMACY_CREATED',
       entityType: 'pharmacy',
       entityId: pharmacy.id,
-      description: `Added pharmacy "${pharmacy.name}" (${pharmacy.city}, ${pharmacy.state}) with login ID "${owner.login_id}" and 24h forced password change`,
-      metadata: { slug: pharmacy.slug, loginId: owner.login_id, deadline: owner.password_change_deadline },
+      description: `Added pharmacy "${pharmacy.name}" (${pharmacy.city}, ${pharmacy.state}) with login email "${owner.login_id}" and 24h forced password change`,
+      metadata: { slug: pharmacy.slug, email: owner.email, loginId: owner.login_id, deadline: owner.password_change_deadline },
       ipAddress: req.ip,
     });
 

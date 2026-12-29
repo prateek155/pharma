@@ -291,10 +291,7 @@ class _InquiriesViewState extends State<InquiriesView> {
     final phoneCtrl = TextEditingController(text: inq['contact_no']?.toString() ?? '');
     final cityCtrl = TextEditingController(text: inq['city']?.toString() ?? '');
     final stateCtrl = TextEditingController(text: inq['state']?.toString() ?? '');
-    final slugHint = (inq['pharmacy_name']?.toString() ?? 'owner')
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9]+'), '-');
-    final loginCtrl = TextEditingController(text: '$slugHint-owner');
+    final emailCtrl = TextEditingController(text: inq['email']?.toString() ?? '');
     final passCtrl = TextEditingController(text: 'Temp@123!');
     final formKey = GlobalKey<FormState>();
     bool converting = false;
@@ -325,7 +322,22 @@ class _InquiriesViewState extends State<InquiriesView> {
                     Expanded(child: TextFormField(controller: stateCtrl, decoration: const InputDecoration(labelText: 'State *'))),
                   ]),
                   const SizedBox(height: 10),
-                  TextFormField(controller: loginCtrl, decoration: const InputDecoration(labelText: 'Login ID *')),
+                  TextFormField(
+                    controller: emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                      labelText: 'Owner Email ID * (Used as Login ID)',
+                      hintText: 'owner@pharmacy.com',
+                    ),
+                    validator: (v) {
+                      final s = (v ?? '').trim();
+                      if (s.isEmpty) return 'Email is required';
+                      if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(s)) {
+                        return 'Enter a valid email address';
+                      }
+                      return null;
+                    },
+                  ),
                   const SizedBox(height: 10),
                   TextFormField(controller: passCtrl, decoration: const InputDecoration(labelText: 'Temp Password (24h reset) *')),
                 ],
@@ -339,6 +351,7 @@ class _InquiriesViewState extends State<InquiriesView> {
             onPressed: converting
                 ? null
                 : () async {
+                    if (!formKey.currentState!.validate()) return;
                     setLocal(() => converting = true);
                     try {
                       await AdminApiClient.instance.post('/api/super-admin/pharmacies', {
@@ -347,7 +360,7 @@ class _InquiriesViewState extends State<InquiriesView> {
                         'contactNo': phoneCtrl.text.trim(),
                         'city': cityCtrl.text.trim(),
                         'state': stateCtrl.text.trim(),
-                        'loginId': loginCtrl.text.trim(),
+                        'email': emailCtrl.text.trim().toLowerCase(),
                         'password': passCtrl.text,
                       });
                       await AdminApiClient.instance.patch(
