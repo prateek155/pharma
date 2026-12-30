@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../core/tw_toast.dart';
 import 'inquiry_dialog.dart';
 import 'marketing_theme.dart';
 import 'solution_pages.dart';
@@ -98,7 +100,86 @@ class _PharmaHomePageState extends State<PharmaHomePage> {
             right: 16,
             child: _buildFloatingNavbar(),
           ),
+          // Floating WhatsApp CTA button (bottom-right)
+          Positioned(
+            right: 18,
+            bottom: 18 + MediaQuery.paddingOf(context).bottom,
+            child: _buildFloatingWhatsApp(),
+          ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _openWhatsApp() async {
+    final uri = Uri.parse(
+      'https://wa.me/917627073230?text=${Uri.encodeComponent('Hi PharmaHub, I want to start my pharmacy.')}',
+    );
+    try {
+      final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!launched && mounted) {
+        TwToast.info(
+          context,
+          'WhatsApp: +91 76270 73230',
+          title: 'Start your pharmacy',
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        TwToast.info(
+          context,
+          'WhatsApp: +91 76270 73230',
+          title: 'Start your pharmacy',
+        );
+      }
+    }
+  }
+
+  Widget _buildFloatingWhatsApp() {
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: _openWhatsApp,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF25D366), Color(0xFF128C7E)],
+            ),
+            borderRadius: BorderRadius.circular(999),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x55128C7E),
+                blurRadius: 18,
+                offset: Offset(0, 6),
+              ),
+            ],
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 22,
+                height: 22,
+                child: CustomPaint(painter: _WhatsAppGlyphPainter()),
+              ),
+              SizedBox(width: 9),
+              Text(
+                'Start your pharmacy',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 13.5,
+                  letterSpacing: 0.1,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1374,4 +1455,64 @@ class _TrustItem extends StatelessWidget {
       ],
     );
   }
+}
+
+class _WhatsAppGlyphPainter extends CustomPainter {
+  const _WhatsAppGlyphPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 24.0;
+    final stroke = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0 * s
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    // Outer speech bubble
+    final bubble = Path()
+      ..moveTo(12 * s, 2.5 * s)
+      ..arcToPoint(
+        Offset(3.6 * s, 16.4 * s),
+        radius: Radius.circular(9.4 * s),
+        largeArc: true,
+        clockwise: false,
+      )
+      ..lineTo(2.5 * s, 21.5 * s)
+      ..lineTo(7.7 * s, 20.2 * s)
+      ..arcToPoint(
+        Offset(12 * s, 2.5 * s),
+        radius: Radius.circular(9.4 * s),
+        largeArc: true,
+        clockwise: false,
+      )
+      ..close();
+    canvas.drawPath(bubble, stroke);
+
+    // Phone handset glyph
+    final fill = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.fill;
+    final phone = Path()
+      ..moveTo(8.8 * s, 7.6 * s)
+      ..quadraticBezierTo(9.5 * s, 7.4 * s, 10.1 * s, 8.7 * s)
+      ..quadraticBezierTo(10.3 * s, 9.2 * s, 9.9 * s, 9.7 * s)
+      ..lineTo(9.4 * s, 10.3 * s)
+      ..quadraticBezierTo(10.2 * s, 12.1 * s, 12.3 * s, 13.7 * s)
+      ..quadraticBezierTo(13.2 * s, 14.3 * s, 13.9 * s, 13.6 * s)
+      ..lineTo(14.4 * s, 13.1 * s)
+      ..quadraticBezierTo(14.9 * s, 12.7 * s, 15.5 * s, 13.0 * s)
+      ..lineTo(16.9 * s, 13.8 * s)
+      ..quadraticBezierTo(17.5 * s, 14.2 * s, 17.2 * s, 15.0 * s)
+      ..quadraticBezierTo(16.6 * s, 16.5 * s, 14.8 * s, 16.6 * s)
+      ..quadraticBezierTo(12.2 * s, 16.6 * s, 9.5 * s, 13.9 * s)
+      ..quadraticBezierTo(6.9 * s, 11.2 * s, 7.2 * s, 8.8 * s)
+      ..quadraticBezierTo(7.4 * s, 7.8 * s, 8.8 * s, 7.6 * s)
+      ..close();
+    canvas.drawPath(phone, fill);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
