@@ -8,6 +8,7 @@ const {
   VALID_TEMPLATE_IDS,
 } = require('../config/featureRegistry');
 const { CACHE_TTL, cacheGet, cacheSet } = require('../config/redis');
+const { fetchAndDecryptDocument } = require('../services/documentVaultService');
 const repo = require('../db/repository');
 const clinicRepo = require('../db/clinicRepository');
 
@@ -183,6 +184,19 @@ async function handleReadOnlyStorefront(req, res, next) {
           pincode: pharmacy.pincode,
           shopRegistrationNo: pharmacy.shop_registration_no,
           licenseNo: pharmacy.license_no,
+          licenseHolderName: pharmacy.license_holder_name || pharmacy.owner_name || null,
+          licenseType: pharmacy.license_type || 'Drugs & Cosmetic License (Form 20/21)',
+          issuingAuthority: pharmacy.issuing_authority || null,
+          licenseIssueDate: pharmacy.license_issue_date || null,
+          licenseValidUntil: pharmacy.license_valid_until || null,
+          pharmacistName: pharmacy.pharmacist_name || pharmacy.owner_name || null,
+          pharmacistQualification: pharmacy.pharmacist_qualification || null,
+          pharmacistRegNo: pharmacy.pharmacist_reg_no || null,
+          pharmacistAuthority: pharmacy.pharmacist_authority || null,
+          pharmacistStatus: pharmacy.pharmacist_status || 'Currently Appointed',
+          pharmacistPhotoUrl: pharmacy.pharmacist_photo_doc_id
+            ? `/api/public/storefront/${encodeURIComponent(pharmacy.slug)}/pharmacist-photo`
+            : null,
           verified: Boolean(pharmacy.profile_completed),
           releasedAt: pharmacy.subdomain_released_at,
         },
@@ -241,6 +255,33 @@ async function handleReadOnlyStorefront(req, res, next) {
     return next(err);
   }
 }
+
+router.get('/storefront/:slug/pharmacist-photo', async (req, res, next) => {
+  try {
+    const slug = String(req.params.slug || '').trim().toLowerCase();
+    if (!slug) return res.status(400).end();
+    const pharmacy = await repo.getPharmacyBySlug(slug);
+    if (
+      !pharmacy ||
+      pharmacy.subdomain_status !== 'ACTIVE' ||
+      !pharmacy.is_active ||
+      !pharmacy.pharmacist_photo_doc_id
+    ) {
+      return res.status(404).end();
+    }
+    const decrypted = await fetchAndDecryptDocument({
+      docId: pharmacy.pharmacist_photo_doc_id,
+      pharmacyId: pharmacy.id,
+    });
+    if (!decrypted) return res.status(404).end();
+    res.setHeader('Content-Type', 'image/webp');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(decrypted.buffer);
+  } catch (err) {
+    return next(err);
+  }
+});
 
 router.get('/storefront/:slug', handleReadOnlyStorefront);
 router.get('/storefront', handleReadOnlyStorefront);

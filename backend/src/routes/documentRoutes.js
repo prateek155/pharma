@@ -60,14 +60,17 @@ router.post('/upload', authenticate, requirePasswordUpdated, upload.single('file
 
     // Link pharmacist photo (compulsory) / license & shop photo (optional) to pharmacy profile
     if (category === 'pharmacist_photo') {
-      await repo.updatePharmacyProfile(pharmacyId, { pharmacist_photo_doc_id: record.id });
+      const updated = await repo.updatePharmacyProfile(pharmacyId, { pharmacist_photo_doc_id: record.id });
       await cacheDel(`owner:profile:${pharmacyId}`);
+      if (updated?.slug) await cacheDel(`public:pharmacy:${updated.slug}`);
     } else if (category === 'license') {
-      await repo.updatePharmacyProfile(pharmacyId, { license_doc_id: record.id });
+      const updated = await repo.updatePharmacyProfile(pharmacyId, { license_doc_id: record.id });
       await cacheDel(`owner:profile:${pharmacyId}`);
+      if (updated?.slug) await cacheDel(`public:pharmacy:${updated.slug}`);
     } else if (category === 'shop_photo') {
-      await repo.updatePharmacyProfile(pharmacyId, { shop_photo_doc_id: record.id });
+      const updated = await repo.updatePharmacyProfile(pharmacyId, { shop_photo_doc_id: record.id });
       await cacheDel(`owner:profile:${pharmacyId}`);
+      if (updated?.slug) await cacheDel(`public:pharmacy:${updated.slug}`);
     }
 
     await repo.logAudit({

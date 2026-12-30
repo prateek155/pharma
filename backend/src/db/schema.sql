@@ -20,6 +20,16 @@ CREATE TABLE IF NOT EXISTS pharmacies (
   pincode VARCHAR(20),
   shop_registration_no VARCHAR(100),
   license_no VARCHAR(100),
+  license_holder_name VARCHAR(140),
+  license_type VARCHAR(120),
+  issuing_authority VARCHAR(220),
+  license_issue_date DATE,
+  license_valid_until DATE,
+  pharmacist_name VARCHAR(140),
+  pharmacist_qualification VARCHAR(100),
+  pharmacist_reg_no VARCHAR(100),
+  pharmacist_authority VARCHAR(200),
+  pharmacist_status VARCHAR(60) DEFAULT 'Currently Appointed',
   license_doc_id VARCHAR(120),          -- Reference to Firestore encrypted vault docId (Optional)
   shop_photo_doc_id VARCHAR(120),       -- Reference to Firestore encrypted vault docId (Optional)
   pharmacist_photo_doc_id VARCHAR(120), -- Reference to Firestore encrypted vault docId (COMPULSORY)
@@ -259,7 +269,7 @@ CREATE TABLE IF NOT EXISTS medicines (
   quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0),
   unit VARCHAR(40) NOT NULL DEFAULT 'Strip',
   low_stock_threshold INTEGER NOT NULL DEFAULT 10,
-  purchase_price NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  purchase_price NUMERIC(12, 2),          -- Optional purchase rate
   mrp NUMERIC(12, 2) NOT NULL DEFAULT 0,
   selling_price NUMERIC(12, 2) NOT NULL DEFAULT 0,
   gst_percent NUMERIC(5, 2) NOT NULL DEFAULT 0,

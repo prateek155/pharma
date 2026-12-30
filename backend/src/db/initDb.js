@@ -30,12 +30,25 @@ async function initDatabase() {
       ADD COLUMN IF NOT EXISTS total_price NUMERIC(12, 2) NOT NULL DEFAULT 0;
     ALTER TABLE pharmacies
       ADD COLUMN IF NOT EXISTS pharmacist_photo_doc_id VARCHAR(120),
+      ADD COLUMN IF NOT EXISTS license_holder_name VARCHAR(140),
+      ADD COLUMN IF NOT EXISTS license_type VARCHAR(120),
+      ADD COLUMN IF NOT EXISTS issuing_authority VARCHAR(220),
+      ADD COLUMN IF NOT EXISTS license_issue_date DATE,
+      ADD COLUMN IF NOT EXISTS license_valid_until DATE,
+      ADD COLUMN IF NOT EXISTS pharmacist_name VARCHAR(140),
+      ADD COLUMN IF NOT EXISTS pharmacist_qualification VARCHAR(100),
+      ADD COLUMN IF NOT EXISTS pharmacist_reg_no VARCHAR(100),
+      ADD COLUMN IF NOT EXISTS pharmacist_authority VARCHAR(200),
+      ADD COLUMN IF NOT EXISTS pharmacist_status VARCHAR(60) DEFAULT 'Currently Appointed',
       ADD COLUMN IF NOT EXISTS whatsapp_number VARCHAR(20),
       ADD COLUMN IF NOT EXISTS whatsapp_message VARCHAR(240),
       ADD COLUMN IF NOT EXISTS storefront_template VARCHAR(40) NOT NULL DEFAULT 'classic_blue',
       ADD COLUMN IF NOT EXISTS plan_code VARCHAR(40) NOT NULL DEFAULT 'starter_99',
       ADD COLUMN IF NOT EXISTS plan_expires_at TIMESTAMPTZ,
       ADD COLUMN IF NOT EXISTS is_premium_slug BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE medicines
+      ALTER COLUMN purchase_price DROP NOT NULL,
+      ALTER COLUMN purchase_price DROP DEFAULT;
   `);
 
   // Allow pharmacist_photo category in existing Neon DB constraint

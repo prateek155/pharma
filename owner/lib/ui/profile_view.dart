@@ -36,6 +36,15 @@ class _ProfileViewState extends State<ProfileView> {
   final _pincodeCtrl = TextEditingController();
   final _regCtrl = TextEditingController();
   final _licenseCtrl = TextEditingController();
+  final _licHolderCtrl = TextEditingController();
+  final _licTypeCtrl = TextEditingController();
+  final _licAuthorityCtrl = TextEditingController();
+  final _licIssueCtrl = TextEditingController();
+  final _licValidCtrl = TextEditingController();
+  final _pharmNameCtrl = TextEditingController();
+  final _pharmQualCtrl = TextEditingController();
+  final _pharmRegCtrl = TextEditingController();
+  final _pharmAuthCtrl = TextEditingController();
   final _waNumberCtrl = TextEditingController();
   final _waMessageCtrl = TextEditingController();
 
@@ -65,6 +74,15 @@ class _ProfileViewState extends State<ProfileView> {
     _pincodeCtrl.dispose();
     _regCtrl.dispose();
     _licenseCtrl.dispose();
+    _licHolderCtrl.dispose();
+    _licTypeCtrl.dispose();
+    _licAuthorityCtrl.dispose();
+    _licIssueCtrl.dispose();
+    _licValidCtrl.dispose();
+    _pharmNameCtrl.dispose();
+    _pharmQualCtrl.dispose();
+    _pharmRegCtrl.dispose();
+    _pharmAuthCtrl.dispose();
     _waNumberCtrl.dispose();
     _waMessageCtrl.dispose();
     super.dispose();
@@ -90,12 +108,21 @@ class _ProfileViewState extends State<ProfileView> {
       _pincodeCtrl.text = p['pincode']?.toString() ?? '';
       _regCtrl.text = p['shop_registration_no']?.toString() ?? '';
       _licenseCtrl.text = p['license_no']?.toString() ?? '';
+      _licHolderCtrl.text = p['license_holder_name']?.toString() ?? '';
+      _licTypeCtrl.text = p['license_type']?.toString() ?? '';
+      _licAuthorityCtrl.text = p['issuing_authority']?.toString() ?? '';
+      _licIssueCtrl.text = p['license_issue_date']?.toString().split('T').first ?? '';
+      _licValidCtrl.text = p['license_valid_until']?.toString().split('T').first ?? '';
+      _pharmNameCtrl.text = p['pharmacist_name']?.toString() ?? '';
+      _pharmQualCtrl.text = p['pharmacist_qualification']?.toString() ?? '';
+      _pharmRegCtrl.text = p['pharmacist_reg_no']?.toString() ?? '';
+      _pharmAuthCtrl.text = p['pharmacist_authority']?.toString() ?? '';
       _waNumberCtrl.text = p['whatsapp_number']?.toString() ?? '';
       _waMessageCtrl.text = p['whatsapp_message']?.toString() ?? '';
       _pharmacistPhotoDocId = p['pharmacist_photo_doc_id']?.toString();
       _licenseDocId = p['license_doc_id']?.toString();
       _shopPhotoDocId = p['shop_photo_doc_id']?.toString();
-      _selectedTemplate = p['storefront_template']?.toString() ?? 'classic_blue';
+      _selectedTemplate = p['storefront_template']?.toString() ?? 'basic_compliance';
       _appNotif = p['app_notifications_enabled'] != false;
       _whatsappNotif = p['whatsapp_notifications_enabled'] == true;
     } finally {
@@ -170,6 +197,15 @@ class _ProfileViewState extends State<ProfileView> {
         'pincode': _pincodeCtrl.text.trim(),
         'shop_registration_no': _regCtrl.text.trim(),
         'license_no': _licenseCtrl.text.trim(),
+        'license_holder_name': _licHolderCtrl.text.trim().isEmpty ? null : _licHolderCtrl.text.trim(),
+        'license_type': _licTypeCtrl.text.trim().isEmpty ? null : _licTypeCtrl.text.trim(),
+        'issuing_authority': _licAuthorityCtrl.text.trim().isEmpty ? null : _licAuthorityCtrl.text.trim(),
+        'license_issue_date': _licIssueCtrl.text.trim().isEmpty ? null : _licIssueCtrl.text.trim(),
+        'license_valid_until': _licValidCtrl.text.trim().isEmpty ? null : _licValidCtrl.text.trim(),
+        'pharmacist_name': _pharmNameCtrl.text.trim().isEmpty ? null : _pharmNameCtrl.text.trim(),
+        'pharmacist_qualification': _pharmQualCtrl.text.trim().isEmpty ? null : _pharmQualCtrl.text.trim(),
+        'pharmacist_reg_no': _pharmRegCtrl.text.trim().isEmpty ? null : _pharmRegCtrl.text.trim(),
+        'pharmacist_authority': _pharmAuthCtrl.text.trim().isEmpty ? null : _pharmAuthCtrl.text.trim(),
         'whatsapp_number': _waNumberCtrl.text.trim(),
         'whatsapp_message': _waMessageCtrl.text.trim(),
         'storefront_template': _selectedTemplate,
@@ -312,6 +348,168 @@ class _ProfileViewState extends State<ProfileView> {
                         TextField(
                           controller: _pincodeCtrl,
                           decoration: const InputDecoration(labelText: 'Pincode'),
+                        ),
+                        const SizedBox(height: 18),
+
+                        // OFFICIAL LICENSE DETAILS (Shown on public 5-section License Details card)
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: TwColors.indigo50.withValues(alpha: 0.6),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: TwColors.indigo100),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Row(
+                                children: [
+                                  Icon(Icons.verified_outlined, size: 18, color: TwColors.indigo700),
+                                  SizedBox(width: 8),
+                                  Text(
+                                    'Official License Details (Public Subdomain)',
+                                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              LayoutBuilder(builder: (_, c) {
+                                final wide = c.maxWidth > 540;
+                                final holder = TextField(
+                                  controller: _licHolderCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'License Holder Name',
+                                    fillColor: Colors.white,
+                                  ),
+                                );
+                                final ltype = TextField(
+                                  controller: _licTypeCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'License Type (e.g. Form 20 / Form 21)',
+                                    fillColor: Colors.white,
+                                  ),
+                                );
+                                if (wide) {
+                                  return Row(children: [
+                                    Expanded(child: holder),
+                                    const SizedBox(width: 10),
+                                    Expanded(child: ltype),
+                                  ]);
+                                }
+                                return Column(children: [holder, const SizedBox(height: 10), ltype]);
+                              }),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: _licAuthorityCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'Issuing Authority (e.g. State FSDA)',
+                                  fillColor: Colors.white,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _licIssueCtrl,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Issue Date (YYYY-MM-DD)',
+                                        fillColor: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _licValidCtrl,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Valid Until (YYYY-MM-DD)',
+                                        fillColor: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+
+                        // REGISTERED PHARMACIST DETAILS (Shown on public Pharmacist card)
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: TwColors.emerald50.withValues(alpha: 0.7),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: TwColors.emerald200),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Row(
+                                children: [
+                                  Icon(Icons.badge_outlined, size: 18, color: TwColors.emerald700),
+                                  SizedBox(width: 8),
+                                  Text(
+                                    'Registered Pharmacist Details (Public Subdomain)',
+                                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              LayoutBuilder(builder: (_, c) {
+                                final wide = c.maxWidth > 540;
+                                final pname = TextField(
+                                  controller: _pharmNameCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Pharmacist Full Name',
+                                    fillColor: Colors.white,
+                                  ),
+                                );
+                                final pqual = TextField(
+                                  controller: _pharmQualCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Qualification (e.g. B. Pharma / D. Pharma)',
+                                    fillColor: Colors.white,
+                                  ),
+                                );
+                                if (wide) {
+                                  return Row(children: [
+                                    Expanded(child: pname),
+                                    const SizedBox(width: 10),
+                                    Expanded(child: pqual),
+                                  ]);
+                                }
+                                return Column(children: [pname, const SizedBox(height: 10), pqual]);
+                              }),
+                              const SizedBox(height: 10),
+                              LayoutBuilder(builder: (_, c) {
+                                final wide = c.maxWidth > 540;
+                                final preg = TextField(
+                                  controller: _pharmRegCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Registration No. (e.g. REG/12345)',
+                                    fillColor: Colors.white,
+                                  ),
+                                );
+                                final pauth = TextField(
+                                  controller: _pharmAuthCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'State Pharmacy Council / Authority',
+                                    fillColor: Colors.white,
+                                  ),
+                                );
+                                if (wide) {
+                                  return Row(children: [
+                                    Expanded(child: preg),
+                                    const SizedBox(width: 10),
+                                    Expanded(child: pauth),
+                                  ]);
+                                }
+                                return Column(children: [preg, const SizedBox(height: 10), pauth]);
+                              }),
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 18),
 

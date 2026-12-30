@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
   <style>
+    html { scroll-behavior: smooth; }
     body { font-family: 'Inter', system-ui, sans-serif; }
     .skeleton {
       background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
@@ -26,17 +27,24 @@
       transition: transform 0.2s ease;
     }
     .wa-float:hover { transform: translateY(-2px) scale(1.04); }
+    .blister-strip {
+      height: 18px;
+      background-color: #096840;
+      background-image: radial-gradient(circle, rgba(255,255,255,0.22) 3px, transparent 3.5px);
+      background-size: 22px 18px;
+    }
+    section[id] { scroll-margin-top: 76px; }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen flex flex-col">
   <div id="loading-view" class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 space-y-5 flex-1">
-    <div class="h-28 rounded-2xl skeleton"></div>
-    <div class="h-14 rounded-2xl skeleton"></div>
+    <div class="h-14 rounded-xl skeleton"></div>
+    <div class="h-44 rounded-2xl skeleton"></div>
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-      <div class="h-36 rounded-2xl skeleton"></div>
-      <div class="h-36 rounded-2xl skeleton"></div>
-      <div class="h-36 rounded-2xl skeleton"></div>
-      <div class="h-36 rounded-2xl skeleton"></div>
+      <div class="h-32 rounded-2xl skeleton"></div>
+      <div class="h-32 rounded-2xl skeleton"></div>
+      <div class="h-32 rounded-2xl skeleton"></div>
+      <div class="h-32 rounded-2xl skeleton"></div>
     </div>
   </div>
 
@@ -50,12 +58,12 @@
 
   <div id="app-root" class="hidden flex-1 flex flex-col"></div>
 
-  <footer class="bg-white border-t border-slate-200 py-5">
-    <div class="max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+  <footer id="site-footer" class="bg-white border-t border-slate-200 py-6">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
       <span>Powered by <strong>PharmaHub</strong> • Strictly Read-Only Verified Public Record</span>
       <div class="flex items-center gap-4">
-        <a href="/privacy-policy" class="hover:text-blue-600 transition-colors">Privacy Policy</a>
-        <a href="/terms-of-use" class="hover:text-blue-600 transition-colors">Terms of Use</a>
+        <a href="/privacy-policy" class="hover:text-emerald-700 transition-colors">Privacy Policy</a>
+        <a href="/terms-of-use" class="hover:text-emerald-700 transition-colors">Terms of Use</a>
       </div>
     </div>
   </footer>
@@ -77,9 +85,10 @@
       const FIXED_CATEGORIES = ['All', 'Tablet', 'Capsule', 'Syrup', 'Injection', 'Ointment & Drops'];
       let pharmacy = null;
       let medicines = [];
-      let templateId = 'classic_blue';
+      let templateId = 'basic_compliance';
       let activeCategory = 'All';
-      let availFilter = 'ALL'; // ALL | IN | OUT
+      let availFilter = 'ALL'; // ALL | OK | LOW | OUT
+      let sortBy = 'name'; // name | qty_desc | qty_asc | mrp_asc | mrp_desc
       let query = '';
       let searchTimer = null;
 
@@ -96,6 +105,21 @@
         const d = new Date(val);
         if (Number.isNaN(d.getTime())) return String(val);
         return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+      }
+
+      function fmtMoney(val) {
+        if (val === null || val === undefined || val === '' || Number.isNaN(Number(val))) return '—';
+        const n = Number(val);
+        if (n <= 0) return '—';
+        return `₹${n.toFixed(2)}`;
+      }
+
+      function stockState(m) {
+        const q = Number(m.quantity || 0);
+        const low = Number(m.low_stock_threshold ?? 10);
+        if (q <= 0) return { code: 'OUT', label: 'Out of stock', cls: 'bg-rose-50 text-rose-700 border border-rose-200' };
+        if (q <= low) return { code: 'LOW', label: 'Limited stock', cls: 'bg-amber-50 text-amber-800 border border-amber-200' };
+        return { code: 'OK', label: 'In stock', cls: 'bg-emerald-50 text-emerald-700 border border-emerald-200' };
       }
 
       function normalizeCategory(raw) {
@@ -115,7 +139,7 @@
         const fullPhone = digits.length === 10 ? `91${digits}` : digits;
         const msg = medName
           ? `Hello ${pharmacy.name}, is "${medName}" available right now?`
-          : (pharmacy.whatsappMessage || `Hello ${pharmacy.name}, I saw your medicine catalog on PharmaHub.`);
+          : (pharmacy.whatsappMessage || `Hello ${pharmacy.name}, I saw your verified pharmacy website on PharmaHub.`);
         return `https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`;
       }
 
@@ -135,12 +159,14 @@
 
       function getFiltered() {
         const q = query.trim().toLowerCase();
-        return medicines.filter((m) => {
+        const rows = medicines.filter((m) => {
           const cat = normalizeCategory(m.category);
-          const inStock = Number(m.quantity) > 0;
+          const st = stockState(m).code;
           if (activeCategory !== 'All' && cat !== activeCategory) return false;
-          if (availFilter === 'IN' && !inStock) return false;
-          if (availFilter === 'OUT' && inStock) return false;
+          if (availFilter === 'OK' && st !== 'OK') return false;
+          if (availFilter === 'LOW' && st !== 'LOW') return false;
+          if (availFilter === 'OUT' && st !== 'OUT') return false;
+          if (availFilter === 'IN' && st === 'OUT') return false;
           if (q) {
             const hit = [m.name, m.brand_name, m.generic_name, m.manufacturer, cat]
               .filter(Boolean)
@@ -149,6 +175,15 @@
           }
           return true;
         });
+
+        rows.sort((a, b) => {
+          if (sortBy === 'qty_desc') return Number(b.quantity || 0) - Number(a.quantity || 0);
+          if (sortBy === 'qty_asc') return Number(a.quantity || 0) - Number(b.quantity || 0);
+          if (sortBy === 'mrp_asc') return Number(a.mrp || 0) - Number(b.mrp || 0);
+          if (sortBy === 'mrp_desc') return Number(b.mrp || 0) - Number(a.mrp || 0);
+          return String(a.name || '').localeCompare(String(b.name || ''));
+        });
+        return rows;
       }
 
       function waFloatingButton() {
@@ -162,6 +197,247 @@
           </a>`;
       }
 
+      function svgShield(cls = 'w-5 h-5') {
+        return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`;
+      }
+
+      function fiveSectionNav(dark = false) {
+        const bg = dark ? 'bg-slate-900/95 border-slate-800 text-slate-200' : 'bg-white/95 border-slate-200 text-slate-700';
+        const hover = dark ? 'hover:bg-slate-800 hover:text-cyan-300' : 'hover:bg-emerald-50 hover:text-emerald-800';
+        return `
+          <nav aria-label="Pharmacy sections" class="sticky top-0 z-40 border-b backdrop-blur ${bg}">
+            <div class="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3 overflow-x-auto hide-scroll">
+              <a href="#home" class="font-extrabold text-sm whitespace-nowrap shrink-0 flex items-center gap-2">
+                <span class="w-7 h-7 rounded-lg bg-[#0B7A4B] text-white inline-flex items-center justify-center font-black">+</span>
+                <span>${esc(pharmacy.name)}</span>
+              </a>
+              <div class="flex items-center gap-1 text-xs font-bold whitespace-nowrap">
+                <a href="#home" class="px-3 py-1.5 rounded-lg transition ${hover}">Home</a>
+                <a href="#license" class="px-3 py-1.5 rounded-lg transition ${hover}">License Details</a>
+                <a href="#pharmacists" class="px-3 py-1.5 rounded-lg transition ${hover}">Registered Pharmacists</a>
+                <a href="#medicines" class="px-3 py-1.5 rounded-lg transition ${hover}">Medicines</a>
+                <a href="#contact" class="px-3 py-1.5 rounded-lg transition ${hover}">Contact</a>
+              </div>
+            </div>
+          </nav>`;
+      }
+
+      function licenseCardHtml(fullAddr, theme = 'light') {
+        const dark = theme === 'dark';
+        const cardCls = dark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900';
+        const rowBorder = dark ? 'border-slate-800' : 'border-slate-100';
+        const dtCls = dark ? 'text-slate-400' : 'text-slate-500';
+        const ddCls = dark ? 'text-slate-100' : 'text-slate-900';
+        const iconBg = dark ? 'bg-cyan-500/15 text-cyan-300' : 'bg-emerald-50 text-[#0B7A4B]';
+        const validLabel = pharmacy.licenseValidUntil
+          ? `Valid until ${fmtDate(pharmacy.licenseValidUntil)}`
+          : (pharmacy.verified ? 'Verified Active' : 'Pending Verification');
+
+        const rows = [
+          ['Name of the Pharmacy', pharmacy.name],
+          ['Pharmacy License Number', pharmacy.licenseNo || '—'],
+          ['Shop Registration Number', pharmacy.shopRegistrationNo || '—'],
+          ['License Holder Name', pharmacy.licenseHolderName || pharmacy.ownerName || '—'],
+          ['Address of Licensed Premises', fullAddr || '—'],
+          ['License Type', pharmacy.licenseType || 'Drugs & Cosmetic License (Form 20/21)'],
+          ['Issuing Authority', pharmacy.issuingAuthority || 'State Food Safety & Drug Administration'],
+          ['Issue Date', fmtDate(pharmacy.licenseIssueDate)],
+          ['License Expiry / Validity', fmtDate(pharmacy.licenseValidUntil)],
+          ['Last Updated', fmtDate(pharmacy.lastUpdatedAt)],
+        ];
+
+        return `
+          <section id="license" class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-10">
+            <div class="mb-5">
+              <h2 class="text-2xl font-extrabold tracking-tight ${dark ? 'text-white' : 'text-slate-900'}">Pharmacy License Details</h2>
+              <p class="text-sm mt-1 ${dtCls}">Official license information for our licensed premises, maintained by the pharmacy.</p>
+            </div>
+            <article class="rounded-2xl border shadow-sm overflow-hidden ${cardCls}">
+              <div class="px-5 sm:px-6 py-4 border-b ${rowBorder} flex flex-wrap items-center justify-between gap-3 ${dark ? 'bg-slate-800/40' : 'bg-emerald-50/40'}">
+                <div class="flex items-center gap-3">
+                  <span class="w-11 h-11 rounded-xl inline-flex items-center justify-center ${iconBg}">${svgShield('w-6 h-6')}</span>
+                  <div>
+                    <h3 class="font-extrabold text-base">Primary Pharmacy License</h3>
+                    <div class="text-xs ${dtCls}">License No. ${esc(pharmacy.licenseNo || '—')}</div>
+                  </div>
+                </div>
+                <span class="px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-600 text-white">${esc(validLabel)}</span>
+              </div>
+              <dl class="divide-y ${rowBorder}">
+                ${rows.map(([label, val]) => `
+                  <div class="px-5 sm:px-6 py-3.5 grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 text-sm">
+                    <dt class="sm:col-span-4 font-semibold ${dtCls}">${esc(label)}</dt>
+                    <dd class="sm:col-span-8 font-bold whitespace-pre-line ${ddCls}">${esc(val)}</dd>
+                  </div>`).join('')}
+              </dl>
+            </article>
+            <div class="mt-4 rounded-xl px-4 py-3 text-xs border ${dark ? 'bg-slate-900 border-slate-800 text-slate-400' : 'bg-emerald-50/60 border-emerald-200 text-emerald-900'}">
+              To verify this license independently, visitors may contact the issuing authority named above or the pharmacy directly.
+            </div>
+          </section>`;
+      }
+
+      function pharmacistCardHtml(theme = 'light') {
+        const dark = theme === 'dark';
+        const cardCls = dark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900';
+        const dtCls = dark ? 'text-slate-400' : 'text-slate-500';
+        const photoUrl = pharmacy.pharmacistPhotoUrl || '';
+        const name = pharmacy.pharmacistName || pharmacy.ownerName || 'Registered Pharmacist';
+        const initials = String(name).trim().split(/\s+/).slice(0, 2).map((s) => s[0] || '').join('').toUpperCase() || 'RP';
+
+        return `
+          <section id="pharmacists" class="w-full py-10 ${dark ? 'bg-slate-950/60' : 'bg-[#EFF6F2]'}">
+            <div class="max-w-6xl mx-auto px-4 sm:px-6">
+              <div class="mb-5">
+                <h2 class="text-2xl font-extrabold tracking-tight ${dark ? 'text-white' : 'text-slate-900'}">Registered Pharmacist Appointed at Our Pharmacy</h2>
+                <p class="text-sm mt-1 ${dtCls}">Pharmacist currently appointed at the licensed premises.</p>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <article class="rounded-2xl border shadow-sm p-5 flex flex-col sm:flex-row gap-5 items-center sm:items-start ${cardCls}">
+                  <div class="w-36 h-36 rounded-2xl overflow-hidden shrink-0 border ${dark ? 'border-slate-700 bg-slate-800' : 'border-emerald-200 bg-emerald-50'} flex items-center justify-center relative">
+                    ${photoUrl
+                      ? `<img src="${esc(photoUrl)}" alt="Photograph of ${esc(name)}" class="w-full h-full object-cover" loading="lazy" onerror="this.remove(); this.parentElement.innerHTML='<span class=\\'text-3xl font-black text-[#0B7A4B]\\'>${esc(initials)}</span>';" />`
+                      : `<span class="text-3xl font-black ${dark ? 'text-cyan-300' : 'text-[#0B7A4B]'}">${esc(initials)}</span>`}
+                  </div>
+                  <div class="flex-1 min-w-0 text-center sm:text-left">
+                    <h3 class="text-lg font-extrabold">${esc(name)}</h3>
+                    <p class="text-sm font-semibold ${dtCls} mt-0.5">${esc(pharmacy.pharmacistQualification || 'Registered Pharmacist')}</p>
+                    <span class="inline-flex items-center gap-1.5 mt-2.5 px-3 py-1 rounded-full text-xs font-extrabold ${dark ? 'bg-emerald-500/20 text-emerald-300' : 'bg-emerald-100 text-emerald-800'}">
+                      ✓ ${esc(pharmacy.pharmacistStatus || 'Currently Appointed')}
+                    </span>
+                    <dl class="mt-4 pt-3 border-t ${dark ? 'border-slate-800' : 'border-slate-100'} space-y-2 text-xs text-left">
+                      <div class="flex justify-between gap-2"><dt class="${dtCls} font-semibold">Registration No.</dt><dd class="font-extrabold">${esc(pharmacy.pharmacistRegNo || '—')}</dd></div>
+                      <div class="flex justify-between gap-2"><dt class="${dtCls} font-semibold">Registration Authority</dt><dd class="font-bold text-right">${esc(pharmacy.pharmacistAuthority || 'State Pharmacy Council')}</dd></div>
+                      <div class="flex justify-between gap-2"><dt class="${dtCls} font-semibold">Information Updated</dt><dd class="font-semibold">${fmtDate(pharmacy.lastUpdatedAt)}</dd></div>
+                    </dl>
+                  </div>
+                </article>
+              </div>
+              <div class="mt-4 rounded-xl px-4 py-3 text-xs border ${dark ? 'bg-slate-900 border-slate-800 text-slate-400' : 'bg-white border-emerald-200 text-slate-600'}">
+                Registration details can be verified with the State Pharmacy Council or registration authority shown above.
+              </div>
+            </div>
+          </section>`;
+      }
+
+      function contactSectionHtml(fullAddr, theme = 'light') {
+        const dark = theme === 'dark';
+        const cardCls = dark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900';
+        const dtCls = dark ? 'text-slate-400' : 'text-slate-500';
+        const iconBg = dark ? 'bg-cyan-500/15 text-cyan-300' : 'bg-emerald-50 text-[#0B7A4B]';
+        const wa = waUrl();
+
+        return `
+          <section id="contact" class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-10">
+            <div class="mb-5">
+              <h2 class="text-2xl font-extrabold tracking-tight ${dark ? 'text-white' : 'text-slate-900'}">Contact Information</h2>
+              <p class="text-sm mt-1 ${dtCls}">Visit or contact the pharmacy for any enquiry or verification.</p>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div class="rounded-2xl border shadow-sm p-6 space-y-5 ${cardCls}">
+                <div class="flex items-start gap-3.5">
+                  <span class="w-10 h-10 rounded-xl shrink-0 inline-flex items-center justify-center ${iconBg}">
+                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                  </span>
+                  <div>
+                    <div class="text-xs font-bold uppercase tracking-wider ${dtCls}">Pharmacy</div>
+                    <div class="text-base font-extrabold mt-0.5">${esc(pharmacy.name)}</div>
+                  </div>
+                </div>
+                <div class="flex items-start gap-3.5">
+                  <span class="w-10 h-10 rounded-xl shrink-0 inline-flex items-center justify-center ${iconBg}">
+                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                  </span>
+                  <div>
+                    <div class="text-xs font-bold uppercase tracking-wider ${dtCls}">Licensed Premises Address</div>
+                    <address class="not-italic text-sm font-semibold mt-0.5 leading-relaxed">${esc(fullAddr || '—')}</address>
+                  </div>
+                </div>
+              </div>
+
+              <div class="rounded-2xl border shadow-sm p-6 space-y-5 ${cardCls}">
+                <div class="flex items-start gap-3.5">
+                  <span class="w-10 h-10 rounded-xl shrink-0 inline-flex items-center justify-center ${iconBg}">
+                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+                  </span>
+                  <div>
+                    <div class="text-xs font-bold uppercase tracking-wider ${dtCls}">Contact Number</div>
+                    <a href="tel:${esc(pharmacy.contactNo)}" class="text-base font-extrabold text-[#0B7A4B] hover:underline mt-0.5 block">${esc(pharmacy.contactNo || '—')}</a>
+                  </div>
+                </div>
+                ${wa ? `
+                  <div class="flex items-start gap-3.5">
+                    <span class="w-10 h-10 rounded-xl shrink-0 inline-flex items-center justify-center bg-[#DCFCE7] text-[#15803D]">
+                      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2z"/></svg>
+                    </span>
+                    <div>
+                      <div class="text-xs font-bold uppercase tracking-wider ${dtCls}">WhatsApp Enquiry</div>
+                      <a href="${wa}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 mt-1 px-4 py-2 rounded-xl bg-[#0B7A4B] text-white text-xs font-extrabold hover:bg-[#096840]">Chat on WhatsApp →</a>
+                    </div>
+                  </div>` : `
+                  <div class="flex items-start gap-3.5">
+                    <span class="w-10 h-10 rounded-xl shrink-0 inline-flex items-center justify-center ${iconBg}">${svgShield('w-5 h-5')}</span>
+                    <div>
+                      <div class="text-xs font-bold uppercase tracking-wider ${dtCls}">License Reference</div>
+                      <div class="text-sm font-extrabold mt-0.5">${esc(pharmacy.licenseNo || 'Verified')}</div>
+                    </div>
+                  </div>`}
+              </div>
+            </div>
+          </section>`;
+      }
+
+      // Clean Compliance Medicines Table (Name, Availability, Quantity, MRP compulsory; Purchase rate OPTIONAL)
+      function medicinesTableHtml(list, hasWa, dark = false) {
+        const cardCls = dark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
+        const headCls = dark ? 'bg-slate-800/80 text-slate-300 border-slate-700' : 'bg-emerald-50/70 text-[#0B7A4B] border-emerald-100';
+        const divCls = dark ? 'divide-slate-800' : 'divide-slate-100';
+        const textMain = dark ? 'text-white' : 'text-slate-900';
+        const textSub = dark ? 'text-slate-400' : 'text-slate-500';
+        const hoverRow = dark ? 'hover:bg-slate-800/40' : 'hover:bg-emerald-50/30';
+
+        return `
+          <div class="rounded-2xl border shadow-sm overflow-hidden ${cardCls}">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm min-w-[640px]">
+                <thead class="border-b text-xs font-extrabold uppercase tracking-wider ${headCls}">
+                  <tr>
+                    <th class="px-5 py-3.5">Medicine</th>
+                    <th class="px-4 py-3.5">Availability</th>
+                    <th class="px-4 py-3.5 text-right">Quantity</th>
+                    <th class="px-4 py-3.5 text-right">MRP</th>
+                    <th class="px-5 py-3.5 text-right">Purchase rate <span class="font-medium lowercase opacity-75">(opt.)</span></th>
+                    ${hasWa ? `<th class="px-4 py-3.5 text-right">Ask</th>` : ''}
+                  </tr>
+                </thead>
+                <tbody class="divide-y ${divCls}">
+                  ${list.map((m) => {
+                    const st = stockState(m);
+                    return `
+                      <tr class="${hoverRow} transition-colors">
+                        <td class="px-5 py-3.5">
+                          <div class="font-extrabold ${textMain}">${esc(m.name)}</div>
+                          <div class="text-xs ${textSub}">${esc([m.generic_name, m.manufacturer, normalizeCategory(m.category)].filter(Boolean).join(' • '))}</div>
+                        </td>
+                        <td class="px-4 py-3.5">
+                          <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-extrabold whitespace-nowrap ${st.cls}">${st.label}</span>
+                        </td>
+                        <td class="px-4 py-3.5 text-right font-bold ${textMain}">
+                          ${Number(m.quantity || 0).toLocaleString('en-IN')}
+                          ${m.unit ? `<span class="text-xs font-medium ${textSub} ml-1">${esc(m.unit)}</span>` : ''}
+                        </td>
+                        <td class="px-4 py-3.5 text-right font-extrabold ${textMain}">${fmtMoney(m.mrp)}</td>
+                        <td class="px-5 py-3.5 text-right font-semibold ${textSub}">${fmtMoney(m.purchase_price)}</td>
+                        ${hasWa ? `<td class="px-4 py-3.5 text-right"><a href="${waUrl(m.name)}" target="_blank" rel="noopener noreferrer" class="text-xs font-extrabold text-[#0B7A4B] hover:underline whitespace-nowrap">WhatsApp</a></td>` : ''}
+                      </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+            ${!list.length ? `<div class="p-10 text-center text-sm ${textSub}">No medicines match your search or filter.</div>` : ''}
+          </div>`;
+      }
+
       function renderTemplate(refocus = false, pos = 0) {
         const root = document.getElementById('app-root');
         const list = getFiltered();
@@ -171,296 +447,262 @@
         const fullAddr = [pharmacy.address, pharmacy.city, pharmacy.state, pharmacy.pincode].filter(Boolean).join(', ');
         const hasWa = Boolean(waUrl());
 
-        if (templateId === 'emerald_clinic') {
-          document.body.className = 'bg-emerald-50/40 text-emerald-950 min-h-screen flex flex-col';
+        // ===================================================================
+        // TEMPLATE 1 (NEW BASIC): basic_compliance — 5-section Green Layout
+        // Inspired by balajipharmacydeoria.in
+        // ===================================================================
+        if (templateId === 'basic_compliance') {
+          document.body.className = 'bg-[#F8FAF9] text-slate-900 min-h-screen flex flex-col';
           root.innerHTML = `
-            <header class="bg-white border-b border-emerald-100">
-              <div class="max-w-6xl mx-auto px-4 sm:px-6 py-5 space-y-4">
-                <div class="flex flex-wrap items-center justify-between gap-4">
-                  <div class="flex items-center gap-3.5">
-                    <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center text-2xl font-black">+</div>
-                    <div>
-                      <h1 class="text-xl sm:text-2xl font-extrabold text-emerald-950">${esc(pharmacy.name)}</h1>
-                      <p class="text-xs text-emerald-700 font-medium">${esc(pharmacy.ownerName)} • ${esc(pharmacy.city)}, ${esc(pharmacy.state)}</p>
+            <div class="bg-[#085C38] text-white text-xs font-semibold">
+              <div class="max-w-6xl mx-auto px-4 sm:px-6 h-9 flex items-center justify-between">
+                <a href="tel:${esc(pharmacy.contactNo)}" class="inline-flex items-center gap-1.5 hover:underline">
+                  📞 Call ${esc(pharmacy.contactNo || 'Store')}
+                </a>
+                <span class="opacity-85 hidden sm:inline">Strictly Read-Only Verified Record</span>
+              </div>
+            </div>
+
+            ${fiveSectionNav(false)}
+
+            <main class="flex-1">
+              <!-- SECTION 1: HOME HERO -->
+              <section id="home" class="bg-gradient-to-br from-[#0B7A4B] via-[#096840] to-[#064E30] text-white">
+                <div class="max-w-6xl mx-auto px-4 sm:px-6 py-12 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+                  <div class="lg:col-span-7 space-y-5">
+                    <h1 class="text-3xl sm:text-4xl font-extrabold leading-tight tracking-tight">
+                      Pharmacy License &amp; Registered Pharmacist Information
+                    </h1>
+                    <p class="text-emerald-100 text-sm sm:text-base max-w-2xl">
+                      Access official pharmacy license details, registered pharmacist information, and live medicine availability at our licensed premises.
+                    </p>
+                    <form id="hero-search-form" class="max-w-xl">
+                      <label for="hero-search" class="block text-xs font-bold text-emerald-100 mb-1.5">Check if your medicine is in stock</label>
+                      <div class="flex rounded-xl overflow-hidden bg-white shadow-lg">
+                        <input id="hero-search" type="search" value="${esc(query)}" placeholder="Type a medicine name (e.g. Dolo, syrup, injection)" class="flex-1 px-4 py-3 text-slate-900 text-sm outline-none" />
+                        <button type="submit" class="px-5 bg-[#053D26] hover:bg-[#042E1C] text-white text-sm font-extrabold">Search</button>
+                      </div>
+                    </form>
+                    <div class="flex flex-wrap gap-3">
+                      <a href="#license" class="px-4 py-2.5 rounded-xl border border-white/40 hover:bg-white/10 text-sm font-bold transition">View License Details</a>
+                      <a href="#pharmacists" class="px-4 py-2.5 rounded-xl border border-white/40 hover:bg-white/10 text-sm font-bold transition">View Pharmacist Details</a>
+                    </div>
+                    <p class="text-xs text-emerald-200">Information last updated on ${fmtDate(pharmacy.lastUpdatedAt)}</p>
+                  </div>
+
+                  <div class="lg:col-span-5">
+                    <div class="bg-white/10 backdrop-blur border border-white/25 rounded-3xl p-6 space-y-5 shadow-xl">
+                      <div class="flex items-center gap-4">
+                        <div class="w-16 h-16 rounded-2xl bg-white text-[#0B7A4B] flex items-center justify-center text-3xl font-black shadow">+</div>
+                        <div>
+                          <h2 class="text-xl font-extrabold leading-tight">${esc(pharmacy.name)}</h2>
+                          <p class="text-xs text-emerald-100 mt-0.5">${esc(pharmacy.city)}, ${esc(pharmacy.state)}</p>
+                        </div>
+                      </div>
+                      <ul class="space-y-3 text-sm border-t border-white/15 pt-4">
+                        <li class="flex items-center gap-3">
+                          <span class="w-9 h-9 rounded-xl bg-white/15 inline-flex items-center justify-center">${svgShield('w-5 h-5')}</span>
+                          <div><div class="text-[11px] text-emerald-200">License No.</div><div class="font-extrabold">${esc(pharmacy.licenseNo || 'Verified')}</div></div>
+                        </li>
+                        <li class="flex items-center gap-3">
+                          <span class="w-9 h-9 rounded-xl bg-white/15 inline-flex items-center justify-center">📅</span>
+                          <div><div class="text-[11px] text-emerald-200">Validity</div><div class="font-extrabold">${pharmacy.licenseValidUntil ? `Valid until ${fmtDate(pharmacy.licenseValidUntil)}` : 'Active Verified'}</div></div>
+                        </li>
+                        <li class="flex items-center gap-3">
+                          <span class="w-9 h-9 rounded-xl bg-white/15 inline-flex items-center justify-center">👨‍⚕️</span>
+                          <div><div class="text-[11px] text-emerald-200">Registered Pharmacist on Duty</div><div class="font-extrabold">${esc(pharmacy.pharmacistName || pharmacy.ownerName || '1 Appointed')}</div></div>
+                        </li>
+                      </ul>
                     </div>
                   </div>
-                  <div class="flex flex-wrap gap-2 text-xs font-bold text-emerald-800">
-                    <span class="px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200">DL: ${esc(pharmacy.licenseNo || 'Verified')}</span>
-                    <span class="px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200">Reg: ${esc(pharmacy.shopRegistrationNo || 'Verified')}</span>
-                    <span class="px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200">${esc(pharmacy.contactNo)}</span>
-                  </div>
                 </div>
-                <div class="bg-gradient-to-r from-emerald-600 to-teal-600 rounded-2xl p-4 sm:p-5 text-white flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
-                  <div class="flex-1">
-                    <p class="text-xs text-emerald-100 font-semibold mb-1.5">Search ${medicines.length} medicines (${totalIn} Available, ${totalOut} Out of Stock) • Updated ${fmtDate(pharmacy.lastUpdatedAt)}</p>
-                    <input id="sf-search" type="search" placeholder="Search medicine name, generic salt or company..." class="w-full px-4 py-2.5 rounded-xl bg-white text-slate-900 text-sm outline-none" />
-                  </div>
-                  <div class="flex gap-1.5 text-xs font-bold">
-                    <button data-avail="ALL" class="px-3 py-2.5 rounded-xl ${availFilter==='ALL'?'bg-white text-emerald-800':'bg-white/20 text-white'}">All</button>
-                    <button data-avail="IN" class="px-3 py-2.5 rounded-xl ${availFilter==='IN'?'bg-white text-emerald-800':'bg-white/20 text-white'}">Available</button>
-                    <button data-avail="OUT" class="px-3 py-2.5 rounded-xl ${availFilter==='OUT'?'bg-rose-500 text-white':'bg-white/20 text-white'}">Out</button>
-                  </div>
-                </div>
-              </div>
-            </header>
-            <main class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5 flex-1">
-              <div class="flex gap-2 overflow-x-auto hide-scroll">
-                ${cats.map((c) => `<button data-cat="${esc(c)}" class="px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap border ${activeCategory===c?'bg-emerald-600 text-white border-emerald-600':'bg-white text-emerald-950 border-emerald-200'}">${esc(c)} (${catCount(c)})</button>`).join('')}
-              </div>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                ${list.map((m) => {
-                  const inStock = Number(m.quantity) > 0;
-                  return `
-                    <div class="bg-white rounded-2xl border border-emerald-100 p-4 flex items-center justify-between gap-3">
-                      <div class="min-w-0">
-                        <div class="font-extrabold text-sm text-emerald-950 truncate">${esc(m.name)}</div>
-                        <div class="text-xs text-slate-500 truncate">${esc([m.generic_name, m.brand_name || m.manufacturer].filter(Boolean).join(' • ') || '—')}</div>
-                        <div class="flex items-center gap-2 mt-1.5">
-                          <span class="text-[10px] font-bold bg-teal-50 text-teal-700 px-2 py-0.5 rounded">${esc(normalizeCategory(m.category))}</span>
-                          <span class="text-[10px] text-slate-500">${esc(m.unit || '')}</span>
-                        </div>
-                      </div>
-                      <div class="text-right shrink-0">
-                        <div class="text-base font-black text-emerald-950">${m.mrp ? `₹${Number(m.mrp).toFixed(2)}` : '—'}</div>
-                        <div class="text-[11px] font-extrabold ${inStock?'text-emerald-600':'text-rose-600'}">${inStock ? `Available (${m.quantity})` : 'Not Available'}</div>
-                        ${hasWa ? `<a href="${waUrl(m.name)}" target="_blank" class="text-[10px] font-bold text-emerald-700 hover:underline">Ask on WhatsApp</a>` : ''}
-                      </div>
-                    </div>`;
-                }).join('')}
-              </div>
-              ${!list.length ? `<div class="bg-white rounded-2xl p-10 text-center text-sm text-slate-500">No medicines found.</div>` : ''}
-            </main>${waFloatingButton()}`;
-        } else if (templateId === 'modern_dark') {
-          document.body.className = 'bg-[#0B1120] text-slate-100 min-h-screen flex flex-col';
-          root.innerHTML = `
-            <header class="bg-gradient-to-br from-[#020617] via-[#0F172A] to-[#1E293B] border-b border-slate-800">
-              <div class="max-w-6xl mx-auto px-4 sm:px-6 py-7 space-y-5">
-                <div class="flex flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <span class="inline-flex items-center gap-1.5 text-[11px] font-bold text-cyan-400">● VERIFIED READ-ONLY CATALOG</span>
-                    <h1 class="text-2xl sm:text-3xl font-extrabold text-white mt-1">${esc(pharmacy.name)}</h1>
-                    <p class="text-xs text-slate-400 mt-1">${esc(fullAddr)} • DL: ${esc(pharmacy.licenseNo || 'Verified')} • Reg: ${esc(pharmacy.shopRegistrationNo || 'Verified')}</p>
-                  </div>
-                  <div class="flex gap-2.5 text-center">
-                    <div class="px-4 py-2 rounded-2xl bg-slate-800 border border-slate-700"><div class="text-lg font-black text-white">${medicines.length}</div><div class="text-[10px] text-slate-400">Total</div></div>
-                    <div class="px-4 py-2 rounded-2xl bg-emerald-500/10 border border-emerald-500/30"><div class="text-lg font-black text-emerald-400">${totalIn}</div><div class="text-[10px] text-emerald-300">Available</div></div>
-                    <div class="px-4 py-2 rounded-2xl bg-rose-500/10 border border-rose-500/30"><div class="text-lg font-black text-rose-400">${totalOut}</div><div class="text-[10px] text-rose-300">Out</div></div>
-                  </div>
-                </div>
-                <div class="flex flex-wrap gap-3">
-                  <input id="sf-search" type="search" placeholder="Search medicine, salt or brand..." class="flex-1 min-w-[220px] px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white placeholder-slate-500 text-sm outline-none focus:border-cyan-400" />
-                  <div class="flex gap-1.5 text-xs font-bold">
-                    <button data-avail="ALL" class="px-3 py-2 rounded-xl border ${availFilter==='ALL'?'bg-cyan-500 text-slate-950 border-cyan-500':'bg-slate-900 text-slate-300 border-slate-700'}">All</button>
-                    <button data-avail="IN" class="px-3 py-2 rounded-xl border ${availFilter==='IN'?'bg-emerald-500 text-slate-950 border-emerald-500':'bg-slate-900 text-emerald-400 border-slate-700'}">Available</button>
-                    <button data-avail="OUT" class="px-3 py-2 rounded-xl border ${availFilter==='OUT'?'bg-rose-500 text-white border-rose-500':'bg-slate-900 text-rose-400 border-slate-700'}">Out</button>
-                  </div>
-                </div>
-              </div>
-            </header>
-            <main class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-4 flex-1">
-              <div class="flex gap-2 overflow-x-auto hide-scroll">
-                ${cats.map((c) => `<button data-cat="${esc(c)}" class="px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap border ${activeCategory===c?'bg-cyan-500/20 text-cyan-300 border-cyan-400':'bg-slate-900 text-slate-400 border-slate-800'}">${esc(c)} • ${catCount(c)}</button>`).join('')}
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                ${list.map((m) => {
-                  const inStock = Number(m.quantity) > 0;
-                  return `
-                    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex justify-between gap-3">
-                      <div class="min-w-0">
-                        <div class="text-[10px] font-bold uppercase ${inStock?'text-emerald-400':'text-rose-400'}">${inStock?'● IN STOCK':'● NOT AVAILABLE'} · ${esc(normalizeCategory(m.category))}</div>
-                        <div class="font-extrabold text-sm text-white truncate mt-1">${esc(m.name)}</div>
-                        <div class="text-xs text-slate-400 truncate">${esc(m.generic_name || m.brand_name || '—')}</div>
-                        <div class="text-[11px] text-slate-500 mt-1">${esc(m.manufacturer || '')} ${m.unit ? `· ${esc(m.unit)}` : ''}</div>
-                      </div>
-                      <div class="text-right shrink-0 flex flex-col justify-between">
-                        <div class="text-base font-black text-cyan-300">${m.mrp ? `₹${Number(m.mrp).toFixed(2)}` : '—'}</div>
-                        <div class="text-[10px] text-slate-400">${inStock ? `Qty ${m.quantity}` : 'Unavailable'}</div>
-                        ${hasWa ? `<a href="${waUrl(m.name)}" target="_blank" class="text-[10px] font-bold text-emerald-400 hover:underline">Ask</a>` : ''}
-                      </div>
-                    </div>`;
-                }).join('')}
-              </div>
-              ${!list.length ? `<div class="bg-slate-900 rounded-2xl p-10 text-center text-sm text-slate-400">No medicines found.</div>` : ''}
-            </main>${waFloatingButton()}`;
-        } else if (templateId === 'compact_catalog') {
-          document.body.className = 'bg-white text-slate-900 min-h-screen flex flex-col';
-          root.innerHTML = `
-            <header class="bg-slate-50 border-b border-slate-200 px-4 sm:px-6 py-4">
-              <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+              </section>
+              <div class="blister-strip" aria-hidden="true"></div>
+
+              <!-- SECTION 2: LICENSE DETAILS -->
+              ${licenseCardHtml(fullAddr, 'light')}
+
+              <!-- SECTION 3: REGISTERED PHARMACISTS -->
+              ${pharmacistCardHtml('light')}
+
+              <!-- SECTION 4: MEDICINES (Table Format) -->
+              <section id="medicines" class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-10 space-y-4">
                 <div>
-                  <h1 class="text-xl font-black text-slate-900">${esc(pharmacy.name)} <span class="text-xs font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded ml-1">Quick Catalog</span></h1>
-                  <p class="text-xs text-slate-600">Reg: ${esc(pharmacy.shopRegistrationNo || 'Verified')} • DL: ${esc(pharmacy.licenseNo || 'Verified')} • ${esc(pharmacy.contactNo)} • Updated ${fmtDate(pharmacy.lastUpdatedAt)}</p>
+                  <h2 class="text-2xl font-extrabold tracking-tight text-slate-900">Medicines Available</h2>
+                  <p class="text-sm text-slate-500 mt-1">Medicines and medical supplies currently in stock at our pharmacy, updated ${fmtDate(pharmacy.lastUpdatedAt)}.</p>
                 </div>
-                ${hasWa ? `<a href="${waUrl()}" target="_blank" class="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold">WhatsApp Store</a>` : ''}
-              </div>
-            </header>
-            <main class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-5 space-y-3 flex-1">
-              <div class="flex flex-wrap gap-2 items-center justify-between">
-                <input id="sf-search" type="search" placeholder="Instant filter: medicine, company, category..." class="flex-1 min-w-[210px] px-3.5 py-2 rounded-lg border border-slate-300 text-xs outline-none focus:border-slate-900" />
-                <div class="flex gap-1 text-[11px] font-bold">
-                  <button data-avail="ALL" class="px-2.5 py-1.5 rounded border ${availFilter==='ALL'?'bg-slate-900 text-white border-slate-900':'border-slate-300 text-slate-700'}">All (${medicines.length})</button>
-                  <button data-avail="IN" class="px-2.5 py-1.5 rounded border ${availFilter==='IN'?'bg-emerald-600 text-white border-emerald-600':'border-slate-300 text-emerald-700'}">Available (${totalIn})</button>
-                  <button data-avail="OUT" class="px-2.5 py-1.5 rounded border ${availFilter==='OUT'?'bg-rose-600 text-white border-rose-600':'border-slate-300 text-rose-700'}">Out (${totalOut})</button>
-                </div>
-              </div>
-              <div class="flex gap-1.5 overflow-x-auto hide-scroll">
-                ${cats.map((c) => `<button data-cat="${esc(c)}" class="px-3 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap border ${activeCategory===c?'bg-blue-600 text-white border-blue-600':'bg-white text-slate-700 border-slate-300'}">${esc(c)} (${catCount(c)})</button>`).join('')}
-              </div>
-              <div class="overflow-x-auto rounded-xl border border-slate-200">
-                <table class="w-full text-left text-xs">
-                  <thead class="bg-slate-100 text-slate-700 uppercase text-[10px]">
-                    <tr>
-                      <th class="px-3 py-2.5">#</th>
-                      <th class="px-3 py-2.5">Medicine</th>
-                      <th class="px-3 py-2.5">Category</th>
-                      <th class="px-3 py-2.5 hidden sm:table-cell">Pack / Unit</th>
-                      <th class="px-3 py-2.5">MRP</th>
-                      <th class="px-3 py-2.5">Status</th>
-                      ${hasWa ? `<th class="px-3 py-2.5 text-right">Ask</th>` : ''}
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-slate-100">
-                    ${list.map((m, i) => {
-                      const inStock = Number(m.quantity) > 0;
-                      return `
-                        <tr class="hover:bg-blue-50/40">
-                          <td class="px-3 py-2 text-slate-400 font-mono">${i + 1}</td>
-                          <td class="px-3 py-2"><div class="font-bold text-slate-900">${esc(m.name)}</div><div class="text-[10px] text-slate-500">${esc([m.generic_name, m.manufacturer].filter(Boolean).join(' • '))}</div></td>
-                          <td class="px-3 py-2 font-semibold text-slate-700">${esc(normalizeCategory(m.category))}</td>
-                          <td class="px-3 py-2 text-slate-500 hidden sm:table-cell">${esc(m.unit || '—')}</td>
-                          <td class="px-3 py-2 font-extrabold text-slate-900">${m.mrp ? `₹${Number(m.mrp).toFixed(2)}` : '—'}</td>
-                          <td class="px-3 py-2"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${inStock?'bg-emerald-100 text-emerald-800':'bg-rose-100 text-rose-800'}">${inStock ? `Available (${m.quantity})` : 'Not Available'}</span></td>
-                          ${hasWa ? `<td class="px-3 py-2 text-right"><a href="${waUrl(m.name)}" target="_blank" class="font-bold text-emerald-700 hover:underline">WhatsApp</a></td>` : ''}
-                        </tr>`;
-                    }).join('')}
-                  </tbody>
-                </table>
-                ${!list.length ? `<div class="p-8 text-center text-xs text-slate-500">No medicines found.</div>` : ''}
-              </div>
-            </main>${waFloatingButton()}`;
-        } else if (templateId === 'premium_brand') {
-          document.body.className = 'bg-[#FAFAF9] text-slate-900 min-h-screen flex flex-col';
-          root.innerHTML = `
-            <header class="bg-gradient-to-br from-[#312E81] via-[#4338CA] to-[#1E1B4B] text-white">
-              <div class="max-w-6xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
-                <div class="lg:col-span-8 space-y-2.5">
-                  <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 text-xs font-bold">★ Verified Flagship Pharmacy</span>
-                  <h1 class="text-3xl font-black tracking-tight">${esc(pharmacy.name)}</h1>
-                  <p class="text-indigo-100 text-xs sm:text-sm">${esc(fullAddr)}</p>
-                  <div class="flex flex-wrap gap-2.5 pt-2">
-                    ${hasWa ? `<a href="${waUrl()}" target="_blank" class="px-4 py-2.5 rounded-xl bg-[#25D366] text-white text-xs font-extrabold shadow-lg">Order / Ask on WhatsApp</a>` : ''}
-                    <span class="px-4 py-2.5 rounded-xl bg-white/10 border border-white/20 text-xs font-bold">Call: ${esc(pharmacy.contactNo)}</span>
+
+                <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                  <div class="md:col-span-6">
+                    <label for="sf-search" class="block text-xs font-bold text-slate-600 mb-1">Search medicine</label>
+                    <input id="sf-search" type="search" placeholder="e.g. Dolo, Calpol, syrup, injection" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:border-[#0B7A4B]" />
+                  </div>
+                  <div class="md:col-span-3">
+                    <label for="sf-avail" class="block text-xs font-bold text-slate-600 mb-1">Availability</label>
+                    <select id="sf-avail" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white outline-none focus:border-[#0B7A4B]">
+                      <option value="ALL" ${availFilter==='ALL'?'selected':''}>All</option>
+                      <option value="OK" ${availFilter==='OK'?'selected':''}>In stock</option>
+                      <option value="LOW" ${availFilter==='LOW'?'selected':''}>Limited stock</option>
+                      <option value="OUT" ${availFilter==='OUT'?'selected':''}>Out of stock</option>
+                    </select>
+                  </div>
+                  <div class="md:col-span-3">
+                    <label for="sf-sort" class="block text-xs font-bold text-slate-600 mb-1">Sort by</label>
+                    <select id="sf-sort" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white outline-none focus:border-[#0B7A4B]">
+                      <option value="name" ${sortBy==='name'?'selected':''}>Name (A–Z)</option>
+                      <option value="qty_desc" ${sortBy==='qty_desc'?'selected':''}>Quantity (high first)</option>
+                      <option value="qty_asc" ${sortBy==='qty_asc'?'selected':''}>Quantity (low first)</option>
+                      <option value="mrp_asc" ${sortBy==='mrp_asc'?'selected':''}>MRP (low first)</option>
+                      <option value="mrp_desc" ${sortBy==='mrp_desc'?'selected':''}>MRP (high first)</option>
+                    </select>
                   </div>
                 </div>
-                <div class="lg:col-span-4 bg-white/10 border border-white/20 rounded-2xl p-4 space-y-1.5 text-xs">
-                  <div class="text-amber-300 font-extrabold uppercase tracking-wider text-[10px]">Official Store Verification</div>
-                  <div class="flex justify-between"><span class="text-indigo-200">Owner</span><b>${esc(pharmacy.ownerName)}</b></div>
-                  <div class="flex justify-between"><span class="text-indigo-200">Drug Licence</span><b>${esc(pharmacy.licenseNo || 'Verified')}</b></div>
-                  <div class="flex justify-between"><span class="text-indigo-200">Shop Reg No</span><b>${esc(pharmacy.shopRegistrationNo || 'Verified')}</b></div>
-                  <div class="flex justify-between"><span class="text-indigo-200">Last Updated</span><b>${fmtDate(pharmacy.lastUpdatedAt)}</b></div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 font-semibold">
+                  <span>Showing <strong>${list.length}</strong> of <strong>${medicines.length}</strong> medicines (${totalIn} available, ${totalOut} out of stock)</span>
+                  <span class="text-slate-400">Purchase rate is optional</span>
                 </div>
-              </div>
-            </header>
-            <main class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5 flex-1">
-              <div class="flex flex-wrap gap-3 items-center bg-white rounded-2xl border border-indigo-100 shadow-sm p-3.5">
-                <input id="sf-search" type="search" placeholder="Search medicines by name, generic or company..." class="flex-1 min-w-[220px] px-4 py-2.5 rounded-xl bg-indigo-50/50 border border-indigo-100 text-sm outline-none focus:border-indigo-500" />
-                <div class="flex gap-1.5 text-xs font-bold">
-                  <button data-avail="ALL" class="px-3 py-2 rounded-xl ${availFilter==='ALL'?'bg-indigo-700 text-white':'bg-indigo-50 text-indigo-800'}">All (${medicines.length})</button>
-                  <button data-avail="IN" class="px-3 py-2 rounded-xl ${availFilter==='IN'?'bg-emerald-600 text-white':'bg-emerald-50 text-emerald-700'}">Available (${totalIn})</button>
-                  <button data-avail="OUT" class="px-3 py-2 rounded-xl ${availFilter==='OUT'?'bg-rose-600 text-white':'bg-rose-50 text-rose-700'}">Out (${totalOut})</button>
-                </div>
-              </div>
-              <div class="flex gap-2 overflow-x-auto hide-scroll">
-                ${cats.map((c) => `<button data-cat="${esc(c)}" class="px-4 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap border ${activeCategory===c?'bg-gradient-to-r from-indigo-700 to-purple-700 text-white border-transparent shadow':'bg-white text-indigo-950 border-indigo-100'}">${esc(c)} (${catCount(c)})</button>`).join('')}
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                ${list.map((m) => {
-                  const inStock = Number(m.quantity) > 0;
-                  return `
-                    <div class="bg-white rounded-2xl border border-indigo-100 shadow-sm p-4 flex flex-col justify-between gap-3">
-                      <div>
-                        <div class="flex justify-between items-center mb-2">
-                          <span class="text-[10px] font-extrabold uppercase text-indigo-600">${esc(normalizeCategory(m.category))}</span>
-                          <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold ${inStock?'bg-emerald-100 text-emerald-800':'bg-amber-100 text-amber-800'}">${inStock?'AVAILABLE':'NOT AVAILABLE'}</span>
-                        </div>
-                        <h3 class="text-sm font-black text-slate-900">${esc(m.name)}</h3>
-                        <p class="text-[11px] text-slate-500">${esc(m.generic_name || m.brand_name || '—')}</p>
-                        <p class="text-[10px] text-slate-400 mt-1">${esc(m.manufacturer || '')} ${m.unit ? `· ${esc(m.unit)}` : ''}</p>
-                      </div>
-                      <div class="flex items-end justify-between pt-2.5 border-t border-indigo-50">
-                        <div><div class="text-[10px] text-slate-400">MRP</div><div class="text-lg font-black text-indigo-900 leading-none">${m.mrp ? `₹${Number(m.mrp).toFixed(2)}` : '—'}</div></div>
-                        ${hasWa ? `<a href="${waUrl(m.name)}" target="_blank" class="px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 text-[11px] font-extrabold hover:bg-indigo-600 hover:text-white">Enquire</a>` : `<span class="text-[10px] text-slate-400">${inStock?`Qty ${m.quantity}`:''}</span>`}
-                      </div>
-                    </div>`;
-                }).join('')}
-              </div>
-              ${!list.length ? `<div class="bg-white rounded-2xl p-10 text-center text-sm text-slate-500">No medicines found.</div>` : ''}
+
+                ${medicinesTableHtml(list, hasWa, false)}
+              </section>
+
+              <!-- SECTION 5: CONTACT -->
+              ${contactSectionHtml(fullAddr, 'light')}
             </main>${waFloatingButton()}`;
         } else {
-          // DEFAULT: classic_blue
-          document.body.className = 'bg-[#F4F6FB] text-[#0F172A] min-h-screen flex flex-col';
-          root.innerHTML = `
-            <header class="bg-gradient-to-r from-[#172554] via-[#1E3A8A] to-[#2563EB] text-white">
-              <div class="max-w-6xl mx-auto px-4 sm:px-6 py-7 flex flex-wrap items-start justify-between gap-4">
-                <div class="space-y-2">
-                  <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 text-xs font-semibold">✓ Verified Read-Only Storefront</div>
-                  <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">${esc(pharmacy.name)}</h1>
-                  <p class="text-xs sm:text-sm text-blue-100">${esc(fullAddr)}</p>
-                  <div class="flex flex-wrap gap-2 pt-1 text-[11px] font-semibold">
-                    <span class="px-2.5 py-1 rounded-lg bg-white/15">Licence: ${esc(pharmacy.licenseNo || 'Verified')}</span>
-                    <span class="px-2.5 py-1 rounded-lg bg-white/15">Reg: ${esc(pharmacy.shopRegistrationNo || 'Verified')}</span>
-                    <span class="px-2.5 py-1 rounded-lg bg-white/15">Call: ${esc(pharmacy.contactNo)}</span>
+          // Existing styled templates (classic_blue, emerald_clinic, modern_dark, compact_catalog, premium_brand)
+          // ALL upgraded with the 5-section anchor bar + License, Pharmacist & Contact sections + table view!
+          const dark = templateId === 'modern_dark';
+          let heroHtml = '';
+          let mainBodyCls = 'bg-[#F4F6FB] text-[#0F172A]';
+          if (templateId === 'emerald_clinic') {
+            mainBodyCls = 'bg-emerald-50/40 text-emerald-950';
+            heroHtml = `
+              <section id="home" class="bg-gradient-to-r from-emerald-600 to-teal-600 text-white">
+                <div class="max-w-6xl mx-auto px-4 sm:px-6 py-8 flex flex-wrap justify-between gap-4 items-center">
+                  <div>
+                    <h1 class="text-2xl sm:text-3xl font-extrabold">${esc(pharmacy.name)}</h1>
+                    <p class="text-emerald-100 text-sm mt-1">${esc(fullAddr)}</p>
+                  </div>
+                  <div class="flex flex-wrap gap-2 text-xs font-bold">
+                    <span class="px-3 py-1.5 rounded-full bg-white/15">DL: ${esc(pharmacy.licenseNo || 'Verified')}</span>
+                    <span class="px-3 py-1.5 rounded-full bg-white/15">${medicines.length} Medicines</span>
                   </div>
                 </div>
-                <div class="bg-white/10 border border-white/20 rounded-2xl p-3.5 text-xs space-y-1 min-w-[190px]">
-                  <div class="text-blue-200 font-semibold">Catalog Summary</div>
-                  <div class="flex justify-between"><span>Total Medicines</span><b>${medicines.length}</b></div>
-                  <div class="flex justify-between"><span>Available</span><b class="text-emerald-300">${totalIn}</b></div>
-                  <div class="flex justify-between"><span>Out of Stock</span><b class="text-rose-300">${totalOut}</b></div>
-                  <div class="text-[10px] text-blue-200 pt-1">Updated: ${fmtDate(pharmacy.lastUpdatedAt)}</div>
+              </section>`;
+          } else if (dark) {
+            mainBodyCls = 'bg-[#0B1120] text-slate-100';
+            heroHtml = `
+              <section id="home" class="bg-gradient-to-br from-[#020617] via-[#0F172A] to-[#1E293B] border-b border-slate-800 text-white">
+                <div class="max-w-6xl mx-auto px-4 sm:px-6 py-8 flex flex-wrap justify-between gap-4 items-center">
+                  <div>
+                    <span class="text-xs font-bold text-cyan-400">● VERIFIED READ-ONLY CATALOG</span>
+                    <h1 class="text-2xl sm:text-3xl font-extrabold mt-1">${esc(pharmacy.name)}</h1>
+                    <p class="text-slate-400 text-sm mt-1">${esc(fullAddr)}</p>
+                  </div>
+                  <div class="flex gap-2.5 text-center">
+                    <div class="px-4 py-2 rounded-2xl bg-slate-800 border border-slate-700"><div class="text-lg font-black">${medicines.length}</div><div class="text-[10px] text-slate-400">Total</div></div>
+                    <div class="px-4 py-2 rounded-2xl bg-emerald-500/10 border border-emerald-500/30"><div class="text-lg font-black text-emerald-400">${totalIn}</div><div class="text-[10px] text-emerald-300">Available</div></div>
+                  </div>
                 </div>
-              </div>
-            </header>
-            <main class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-4 flex-1">
-              <div class="bg-white rounded-2xl border border-[#DCE3EF] p-3.5 flex flex-wrap gap-3 items-center justify-between">
-                <input id="sf-search" type="search" placeholder="Search medicine name, generic salt, or company..." class="flex-1 min-w-[220px] px-4 py-2.5 rounded-xl bg-[#F4F6FB] border border-[#DCE3EF] text-sm outline-none focus:border-[#2563EB]" />
-                <div class="flex gap-1.5 text-xs font-bold">
-                  <button data-avail="ALL" class="px-3 py-2 rounded-xl border ${availFilter==='ALL'?'bg-[#2563EB] text-white border-[#2563EB]':'bg-white text-[#475569] border-[#DCE3EF]'}">All (${medicines.length})</button>
-                  <button data-avail="IN" class="px-3 py-2 rounded-xl border ${availFilter==='IN'?'bg-emerald-600 text-white border-emerald-600':'bg-white text-emerald-700 border-[#DCE3EF]'}">Available (${totalIn})</button>
-                  <button data-avail="OUT" class="px-3 py-2 rounded-xl border ${availFilter==='OUT'?'bg-rose-600 text-white border-rose-600':'bg-white text-rose-700 border-[#DCE3EF]'}">Out (${totalOut})</button>
+              </section>`;
+          } else if (templateId === 'premium_brand') {
+            mainBodyCls = 'bg-[#FAFAF9] text-slate-900';
+            heroHtml = `
+              <section id="home" class="bg-gradient-to-br from-[#312E81] via-[#4338CA] to-[#1E1B4B] text-white">
+                <div class="max-w-6xl mx-auto px-4 sm:px-6 py-8 flex flex-wrap justify-between gap-4 items-center">
+                  <div>
+                    <span class="text-xs font-bold text-amber-300">★ Verified Flagship Pharmacy</span>
+                    <h1 class="text-3xl font-black mt-1">${esc(pharmacy.name)}</h1>
+                    <p class="text-indigo-100 text-sm mt-1">${esc(fullAddr)}</p>
+                  </div>
+                  <a href="#medicines" class="px-4 py-2.5 rounded-xl bg-white text-indigo-900 text-xs font-extrabold">Browse ${medicines.length} Medicines →</a>
                 </div>
-              </div>
-              <div class="flex gap-2 overflow-x-auto hide-scroll">
-                ${cats.map((c) => `<button data-cat="${esc(c)}" class="px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap border ${activeCategory===c?'bg-[#172554] text-white border-[#172554]':'bg-white text-[#334155] border-[#DCE3EF]'}">${esc(c)} (${catCount(c)})</button>`).join('')}
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-                ${list.map((m) => {
-                  const inStock = Number(m.quantity) > 0;
-                  return `
-                    <div class="bg-white rounded-2xl border border-[#DCE3EF] p-4 flex flex-col justify-between gap-3 hover:border-[#2563EB] transition">
-                      <div>
-                        <div class="flex items-start justify-between gap-2 mb-1">
-                          <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#EFF6FF] text-[#2563EB]">${esc(normalizeCategory(m.category))}</span>
-                          <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${inStock?'bg-emerald-50 text-emerald-700 border border-emerald-200':'bg-rose-50 text-rose-700 border border-rose-200'}">${inStock?'Available':'Out of Stock'}</span>
-                        </div>
-                        <h3 class="font-extrabold text-sm text-[#0F172A]">${esc(m.name)}</h3>
-                        <p class="text-[11px] text-[#64748B]">${esc(m.generic_name || m.brand_name || '—')}</p>
-                        <p class="text-[11px] text-[#94A3B8] mt-0.5">${esc([m.manufacturer, m.unit].filter(Boolean).join(' • '))}</p>
-                      </div>
-                      <div class="flex items-center justify-between pt-2 border-t border-[#F1F5F9]">
-                        <div>
-                          <div class="text-base font-extrabold text-[#172554]">${m.mrp ? `₹${Number(m.mrp).toFixed(2)}` : '—'}</div>
-                          <div class="text-[10px] text-[#64748B]">${inStock ? `${m.quantity} in stock` : 'Restocking soon'}</div>
-                        </div>
-                        ${hasWa ? `<a href="${waUrl(m.name)}" target="_blank" class="px-2.5 py-1.5 rounded-lg bg-[#DCFCE7] text-[#15803D] text-[11px] font-bold">Ask</a>` : ''}
-                      </div>
-                    </div>`;
-                }).join('')}
-              </div>
-              ${!list.length ? `<div class="bg-white rounded-2xl p-10 text-center text-sm text-[#64748B]">No medicines found.</div>` : ''}
+              </section>`;
+          } else if (templateId === 'compact_catalog') {
+            mainBodyCls = 'bg-white text-slate-900';
+            heroHtml = `
+              <section id="home" class="bg-slate-900 text-white">
+                <div class="max-w-6xl mx-auto px-4 sm:px-6 py-6 flex flex-wrap justify-between gap-3 items-center">
+                  <div>
+                    <h1 class="text-2xl font-black">${esc(pharmacy.name)}</h1>
+                    <p class="text-xs text-slate-300">DL: ${esc(pharmacy.licenseNo || 'Verified')} • Reg: ${esc(pharmacy.shopRegistrationNo || 'Verified')} • Updated ${fmtDate(pharmacy.lastUpdatedAt)}</p>
+                  </div>
+                  <a href="#contact" class="px-3.5 py-2 rounded-lg bg-white/15 text-xs font-bold">Call ${esc(pharmacy.contactNo)}</a>
+                </div>
+              </section>`;
+          } else {
+            // classic_blue
+            mainBodyCls = 'bg-[#F4F6FB] text-[#0F172A]';
+            heroHtml = `
+              <section id="home" class="bg-gradient-to-r from-[#172554] via-[#1E3A8A] to-[#2563EB] text-white">
+                <div class="max-w-6xl mx-auto px-4 sm:px-6 py-9 flex flex-wrap justify-between gap-4 items-center">
+                  <div class="space-y-1.5">
+                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-white/15 text-xs font-semibold">✓ Verified Read-Only Storefront</span>
+                    <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">${esc(pharmacy.name)}</h1>
+                    <p class="text-blue-100 text-sm">${esc(fullAddr)}</p>
+                  </div>
+                  <div class="bg-white/10 border border-white/20 rounded-2xl p-4 text-xs space-y-1 min-w-[200px]">
+                    <div class="flex justify-between"><span>Total Medicines</span><b>${medicines.length}</b></div>
+                    <div class="flex justify-between"><span>In Stock</span><b class="text-emerald-300">${totalIn}</b></div>
+                    <div class="flex justify-between"><span>Updated</span><b>${fmtDate(pharmacy.lastUpdatedAt)}</b></div>
+                  </div>
+                </div>
+              </section>`;
+          }
+
+          document.body.className = `${mainBodyCls} min-h-screen flex flex-col`;
+          root.innerHTML = `
+            ${fiveSectionNav(dark)}
+            <main class="flex-1">
+              ${heroHtml}
+              ${licenseCardHtml(fullAddr, dark ? 'dark' : 'light')}
+              ${pharmacistCardHtml(dark ? 'dark' : 'light')}
+              <section id="medicines" class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-10 space-y-4">
+                <div class="flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <h2 class="text-2xl font-extrabold ${dark ? 'text-white' : 'text-slate-900'}">Medicines Available</h2>
+                    <p class="text-sm ${dark ? 'text-slate-400' : 'text-slate-500'}">Updated ${fmtDate(pharmacy.lastUpdatedAt)} • ${list.length} of ${medicines.length} medicines</p>
+                  </div>
+                </div>
+                <div class="flex flex-wrap gap-2 overflow-x-auto hide-scroll">
+                  ${cats.map((c) => `<button data-cat="${esc(c)}" class="px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border ${activeCategory===c?(dark?'bg-cyan-500 text-slate-950 border-cyan-500':'bg-[#172554] text-white border-[#172554]'):(dark?'bg-slate-900 text-slate-300 border-slate-700':'bg-white text-slate-700 border-slate-200')}">${esc(c)} (${catCount(c)})</button>`).join('')}
+                </div>
+                <div class="rounded-2xl border p-3.5 grid grid-cols-1 md:grid-cols-12 gap-3 ${dark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}">
+                  <input id="sf-search" type="search" placeholder="Search medicine name, salt or company..." class="md:col-span-6 px-3.5 py-2.5 rounded-xl border text-sm outline-none ${dark ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'}" />
+                  <select id="sf-avail" class="md:col-span-3 px-3 py-2.5 rounded-xl border text-sm outline-none ${dark ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'}">
+                    <option value="ALL" ${availFilter==='ALL'?'selected':''}>All</option>
+                    <option value="OK" ${availFilter==='OK'?'selected':''}>In stock</option>
+                    <option value="LOW" ${availFilter==='LOW'?'selected':''}>Limited stock</option>
+                    <option value="OUT" ${availFilter==='OUT'?'selected':''}>Out of stock</option>
+                  </select>
+                  <select id="sf-sort" class="md:col-span-3 px-3 py-2.5 rounded-xl border text-sm outline-none ${dark ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'}">
+                    <option value="name" ${sortBy==='name'?'selected':''}>Name (A–Z)</option>
+                    <option value="qty_desc" ${sortBy==='qty_desc'?'selected':''}>Quantity (high first)</option>
+                    <option value="qty_asc" ${sortBy==='qty_asc'?'selected':''}>Quantity (low first)</option>
+                    <option value="mrp_asc" ${sortBy==='mrp_asc'?'selected':''}>MRP (low first)</option>
+                    <option value="mrp_desc" ${sortBy==='mrp_desc'?'selected':''}>MRP (high first)</option>
+                  </select>
+                </div>
+                ${medicinesTableHtml(list, hasWa, dark)}
+              </section>
+              ${contactSectionHtml(fullAddr, dark ? 'dark' : 'light')}
             </main>${waFloatingButton()}`;
         }
 
+        // Bind Hero search jump (basic_compliance)
+        const heroForm = root.querySelector('#hero-search-form');
+        if (heroForm) {
+          heroForm.onsubmit = (e) => {
+            e.preventDefault();
+            query = root.querySelector('#hero-search').value;
+            renderTemplate(false, 0);
+            const medEl = document.getElementById('medicines');
+            if (medEl) medEl.scrollIntoView({ behavior: 'smooth' });
+          };
+        }
+
+        // Bind debounced medicine search
         const inp = root.querySelector('#sf-search');
         if (inp) {
           inp.value = query;
@@ -477,11 +719,15 @@
             inp.setSelectionRange(pos, pos);
           }
         }
+
+        const availSel = root.querySelector('#sf-avail');
+        if (availSel) availSel.onchange = (e) => { availFilter = e.target.value; renderTemplate(); };
+
+        const sortSel = root.querySelector('#sf-sort');
+        if (sortSel) sortSel.onchange = (e) => { sortBy = e.target.value; renderTemplate(); };
+
         root.querySelectorAll('[data-cat]').forEach((b) => {
           b.onclick = () => { activeCategory = b.dataset.cat; renderTemplate(); };
-        });
-        root.querySelectorAll('[data-avail]').forEach((b) => {
-          b.onclick = () => { availFilter = b.dataset.avail; renderTemplate(); };
         });
       }
 
@@ -492,8 +738,8 @@
           if (!res.ok) throw new Error(data.error || 'Subdomain not available.');
           pharmacy = data.pharmacy;
           medicines = data.medicines || [];
-          templateId = pharmacy.storefrontTemplate || 'classic_blue';
-          document.title = `${pharmacy.name} — Verified Medicine Catalog | PharmaHub`;
+          templateId = pharmacy.storefrontTemplate || 'basic_compliance';
+          document.title = `${pharmacy.name} — Verified Pharmacy & Medicine Catalog`;
           document.getElementById('loading-view').classList.add('hidden');
           document.getElementById('app-root').classList.remove('hidden');
           renderTemplate();

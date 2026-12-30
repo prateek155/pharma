@@ -750,6 +750,16 @@ async function updatePharmacyProfile(pharmacyId, data) {
     if (data.pincode !== undefined) p.pincode = data.pincode;
     if (data.shop_registration_no !== undefined) p.shop_registration_no = data.shop_registration_no;
     if (data.license_no !== undefined) p.license_no = data.license_no;
+    if (data.license_holder_name !== undefined) p.license_holder_name = data.license_holder_name || null;
+    if (data.license_type !== undefined) p.license_type = data.license_type || null;
+    if (data.issuing_authority !== undefined) p.issuing_authority = data.issuing_authority || null;
+    if (data.license_issue_date !== undefined) p.license_issue_date = data.license_issue_date || null;
+    if (data.license_valid_until !== undefined) p.license_valid_until = data.license_valid_until || null;
+    if (data.pharmacist_name !== undefined) p.pharmacist_name = data.pharmacist_name || null;
+    if (data.pharmacist_qualification !== undefined) p.pharmacist_qualification = data.pharmacist_qualification || null;
+    if (data.pharmacist_reg_no !== undefined) p.pharmacist_reg_no = data.pharmacist_reg_no || null;
+    if (data.pharmacist_authority !== undefined) p.pharmacist_authority = data.pharmacist_authority || null;
+    if (data.pharmacist_status !== undefined) p.pharmacist_status = data.pharmacist_status || 'Currently Appointed';
     if (data.license_doc_id !== undefined) p.license_doc_id = data.license_doc_id;
     if (data.shop_photo_doc_id !== undefined) p.shop_photo_doc_id = data.shop_photo_doc_id;
     if (data.pharmacist_photo_doc_id !== undefined) p.pharmacist_photo_doc_id = data.pharmacist_photo_doc_id;
@@ -793,6 +803,16 @@ async function updatePharmacyProfile(pharmacyId, data) {
     pincode: data.pincode ?? existing.pincode,
     shop_registration_no: data.shop_registration_no ?? existing.shop_registration_no,
     license_no: data.license_no ?? existing.license_no,
+    license_holder_name: data.license_holder_name !== undefined ? data.license_holder_name || null : existing.license_holder_name || null,
+    license_type: data.license_type !== undefined ? data.license_type || null : existing.license_type || null,
+    issuing_authority: data.issuing_authority !== undefined ? data.issuing_authority || null : existing.issuing_authority || null,
+    license_issue_date: data.license_issue_date !== undefined ? data.license_issue_date || null : existing.license_issue_date || null,
+    license_valid_until: data.license_valid_until !== undefined ? data.license_valid_until || null : existing.license_valid_until || null,
+    pharmacist_name: data.pharmacist_name !== undefined ? data.pharmacist_name || null : existing.pharmacist_name || null,
+    pharmacist_qualification: data.pharmacist_qualification !== undefined ? data.pharmacist_qualification || null : existing.pharmacist_qualification || null,
+    pharmacist_reg_no: data.pharmacist_reg_no !== undefined ? data.pharmacist_reg_no || null : existing.pharmacist_reg_no || null,
+    pharmacist_authority: data.pharmacist_authority !== undefined ? data.pharmacist_authority || null : existing.pharmacist_authority || null,
+    pharmacist_status: data.pharmacist_status !== undefined ? data.pharmacist_status || 'Currently Appointed' : existing.pharmacist_status || 'Currently Appointed',
     license_doc_id: data.license_doc_id ?? existing.license_doc_id,
     shop_photo_doc_id: data.shop_photo_doc_id ?? existing.shop_photo_doc_id,
     pharmacist_photo_doc_id: data.pharmacist_photo_doc_id ?? existing.pharmacist_photo_doc_id,
@@ -835,6 +855,16 @@ async function updatePharmacyProfile(pharmacyId, data) {
             profile_completed = $14,
             profile_completed_at = CASE WHEN $14 = TRUE AND profile_completed_at IS NULL THEN NOW() ELSE profile_completed_at END,
             subdomain_status = $15,
+            license_holder_name = $17,
+            license_type = $18,
+            issuing_authority = $19,
+            license_issue_date = $20,
+            license_valid_until = $21,
+            pharmacist_name = $22,
+            pharmacist_qualification = $23,
+            pharmacist_reg_no = $24,
+            pharmacist_authority = $25,
+            pharmacist_status = $26,
             updated_at = NOW()
       WHERE id = $16
       RETURNING *`,
@@ -855,6 +885,16 @@ async function updatePharmacyProfile(pharmacyId, data) {
       ready,
       nextSubdomainStatus,
       pharmacyId,
+      merged.license_holder_name,
+      merged.license_type,
+      merged.issuing_authority,
+      merged.license_issue_date,
+      merged.license_valid_until,
+      merged.pharmacist_name,
+      merged.pharmacist_qualification,
+      merged.pharmacist_reg_no,
+      merged.pharmacist_authority,
+      merged.pharmacist_status,
     ]
   );
 
@@ -1130,7 +1170,12 @@ async function listMedicines(pharmacyId, { search = '', lowStockOnly = false, pu
               manufacturer: m.manufacturer,
               quantity: m.quantity,
               unit: m.unit,
+              low_stock_threshold: m.low_stock_threshold ?? 10,
               mrp: m.mrp,
+              purchase_price:
+                m.purchase_price !== null && m.purchase_price !== undefined && Number(m.purchase_price) > 0
+                  ? Number(m.purchase_price)
+                  : null,
               expiry_date: m.expiry_date,
               prescription_required: m.prescription_required,
               in_stock: Number(m.quantity) > 0,
@@ -1149,7 +1194,7 @@ async function listMedicines(pharmacyId, { search = '', lowStockOnly = false, pu
   }
 
   const cols = publicOnly
-    ? 'id, name, generic_name, brand_name, category, manufacturer, quantity, unit, mrp, expiry_date, prescription_required, (quantity > 0) AS in_stock, updated_at'
+    ? 'id, name, generic_name, brand_name, category, manufacturer, quantity, unit, low_stock_threshold, mrp, purchase_price, expiry_date, prescription_required, (quantity > 0) AS in_stock, updated_at'
     : '*';
 
   const res = await query(
@@ -1174,7 +1219,10 @@ async function createMedicine(pharmacyId, data, actorId) {
       quantity: Number(data.quantity || 0),
       unit: data.unit || 'Strip',
       low_stock_threshold: Number(data.low_stock_threshold ?? 10),
-      purchase_price: Number(data.purchase_price || 0),
+      purchase_price:
+        data.purchase_price === null || data.purchase_price === undefined || data.purchase_price === ''
+          ? null
+          : Number(data.purchase_price),
       mrp: Number(data.mrp || 0),
       selling_price: Number(data.selling_price || data.mrp || 0),
       gst_percent: Number(data.gst_percent || 0),
@@ -1214,7 +1262,9 @@ async function createMedicine(pharmacyId, data, actorId) {
       Number(data.quantity || 0),
       data.unit || 'Strip',
       Number(data.low_stock_threshold ?? 10),
-      Number(data.purchase_price || 0),
+      data.purchase_price === null || data.purchase_price === undefined || data.purchase_price === ''
+        ? null
+        : Number(data.purchase_price),
       Number(data.mrp || 0),
       Number(data.selling_price || data.mrp || 0),
       Number(data.gst_percent || 0),
@@ -1245,7 +1295,12 @@ async function updateMedicine(pharmacyId, medId, data, actorId) {
       quantity: data.quantity !== undefined ? Number(data.quantity) : med.quantity,
       mrp: data.mrp !== undefined ? Number(data.mrp) : med.mrp,
       selling_price: data.selling_price !== undefined ? Number(data.selling_price) : med.selling_price,
-      purchase_price: data.purchase_price !== undefined ? Number(data.purchase_price) : med.purchase_price,
+      purchase_price:
+        data.purchase_price !== undefined
+          ? (data.purchase_price === null || data.purchase_price === ''
+              ? null
+              : Number(data.purchase_price))
+          : med.purchase_price,
       gst_percent: data.gst_percent !== undefined ? Number(data.gst_percent) : med.gst_percent,
       low_stock_threshold:
         data.low_stock_threshold !== undefined

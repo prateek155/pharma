@@ -22,6 +22,16 @@ const profileSchema = z.object({
   pincode: z.string().max(20).optional(),
   shop_registration_no: z.string().min(3).max(100),
   license_no: z.string().min(3).max(100),
+  license_holder_name: z.string().max(140).optional().nullable(),
+  license_type: z.string().max(120).optional().nullable(),
+  issuing_authority: z.string().max(220).optional().nullable(),
+  license_issue_date: z.string().max(30).optional().nullable(),
+  license_valid_until: z.string().max(30).optional().nullable(),
+  pharmacist_name: z.string().max(140).optional().nullable(),
+  pharmacist_qualification: z.string().max(100).optional().nullable(),
+  pharmacist_reg_no: z.string().max(100).optional().nullable(),
+  pharmacist_authority: z.string().max(200).optional().nullable(),
+  pharmacist_status: z.string().max(60).optional().nullable(),
   license_doc_id: z.string().max(120).optional().nullable(),
   shop_photo_doc_id: z.string().max(120).optional().nullable(),
   pharmacist_photo_doc_id: z.string().max(120).optional().nullable(),
@@ -42,7 +52,10 @@ const medicineSchema = z.object({
   quantity: z.coerce.number().int().min(0),
   unit: z.string().max(40).default('Strip'),
   low_stock_threshold: z.coerce.number().int().min(0).default(10),
-  purchase_price: z.coerce.number().min(0).default(0),
+  purchase_price: z
+    .union([z.coerce.number().min(0), z.literal(''), z.null()])
+    .optional()
+    .transform((v) => (v === '' || v === undefined || v === null ? null : Number(v))),
   mrp: z.coerce.number().min(0).default(0),
   selling_price: z.coerce.number().min(0).optional(),
   gst_percent: z.coerce.number().min(0).max(28).default(0),

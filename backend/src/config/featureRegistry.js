@@ -92,6 +92,13 @@ const VALID_FEATURE_KEYS = new Set(FEATURE_REGISTRY.map((f) => f.key));
 
 const STOREFRONT_TEMPLATES = Object.freeze([
   {
+    id: 'basic_compliance',
+    name: 'Basic Compliance (5-Section)',
+    subtitle: 'Official 5-section green pharmacy layout: Home, License, Pharmacist, Medicines table & Contact',
+    isPremium: false,
+    accent: '#0B7A4B',
+  },
+  {
     id: 'classic_blue',
     name: 'Classic Blue',
     subtitle: 'Royal Sapphire verified header & clean card grid',

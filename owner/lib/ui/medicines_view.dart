@@ -102,7 +102,13 @@ class _MedicinesViewState extends State<MedicinesView> {
     final unitCtrl = TextEditingController(
       text: existing?['unit']?.toString() ?? _defaultUnitForType(selectedType),
     );
-    final mrpCtrl = TextEditingController(text: existing?['mrp']?.toString() ?? '0');
+    final mrpCtrl = TextEditingController(text: existing?['mrp']?.toString() ?? '');
+    final purchaseCtrl = TextEditingController(
+      text: existing?['purchase_price'] != null &&
+              ((existing?['purchase_price'] as num?)?.toDouble() ?? 0) > 0
+          ? existing!['purchase_price'].toString()
+          : '',
+    );
     final expCtrl = TextEditingController(
       text: existing?['expiry_date']?.toString().split('T').first ?? '',
     );
@@ -250,18 +256,32 @@ class _MedicinesViewState extends State<MedicinesView> {
                           Expanded(
                             child: TextFormField(
                               controller: mrpCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(labelText: 'MRP (₹)'),
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              decoration: const InputDecoration(labelText: 'MRP (₹) *'),
+                              validator: (v) {
+                                final n = double.tryParse((v ?? '').trim());
+                                if (n == null || n < 0) return 'Enter MRP';
+                                return null;
+                              },
                             ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: TextFormField(
-                              controller: batchCtrl,
-                              decoration: const InputDecoration(labelText: 'Batch No.'),
+                              controller: purchaseCtrl,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              decoration: const InputDecoration(
+                                labelText: 'Purchase Rate (Optional)',
+                                hintText: 'Leave blank if not needed',
+                              ),
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: batchCtrl,
+                        decoration: const InputDecoration(labelText: 'Batch No.'),
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
@@ -295,6 +315,9 @@ class _MedicinesViewState extends State<MedicinesView> {
                               ? _defaultUnitForType(selectedType)
                               : unitCtrl.text.trim(),
                           'mrp': double.tryParse(mrpCtrl.text.trim()) ?? 0,
+                          'purchase_price': purchaseCtrl.text.trim().isEmpty
+                              ? null
+                              : double.tryParse(purchaseCtrl.text.trim()),
                           'selling_price':
                               double.tryParse(mrpCtrl.text.trim()) ?? 0,
                           'expiry_date': expCtrl.text.trim().isEmpty
@@ -368,7 +391,7 @@ class _MedicinesViewState extends State<MedicinesView> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Text(
-                  'Paste one medicine per line in format:\nname,company,type,quantity,unit,mrp,batch_no,expiry_date',
+                  'Paste one medicine per line in format:\nname,company,type,quantity,unit,mrp,batch_no,expiry_date,purchase_rate(optional)',
                   style: TextStyle(fontSize: 12, color: TwColors.slate600),
                 ),
                 const SizedBox(height: 10),
@@ -411,6 +434,9 @@ class _MedicinesViewState extends State<MedicinesView> {
                           'mrp': cols.length > 5 ? (double.tryParse(cols[5]) ?? 0) : 0,
                           'batch_no': cols.length > 6 ? cols[6] : '',
                           'expiry_date': cols.length > 7 && cols[7].isNotEmpty ? cols[7] : null,
+                          'purchase_price': cols.length > 8 && cols[8].isNotEmpty
+                              ? double.tryParse(cols[8])
+                              : null,
                         };
                       }).toList();
 
@@ -656,10 +682,10 @@ class _MedicinesViewState extends State<MedicinesView> {
                 TwFullWidthDataTable(
                   columns: const [
                     DataColumn(label: Text('MEDICINE')),
-                    DataColumn(label: Text('COMPANY')),
-                    DataColumn(label: Text('TYPE')),
+                    DataColumn(label: Text('AVAILABILITY')),
                     DataColumn(label: Text('QUANTITY')),
                     DataColumn(label: Text('MRP')),
+                    DataColumn(label: Text('PURCHASE RATE')),
                     DataColumn(label: Text('EXPIRY')),
                     DataColumn(label: Text('EDIT')),
                   ],
@@ -667,25 +693,45 @@ class _MedicinesViewState extends State<MedicinesView> {
                     final m = raw as Map<String, dynamic>;
                     final qty = (m['quantity'] as num?)?.toInt() ?? 0;
                     final thresh = (m['low_stock_threshold'] as num?)?.toInt() ?? 10;
-                    final low = qty <= thresh;
+                    final outOfStock = qty <= 0;
+                    final low = !outOfStock && qty <= thresh;
+                    final pRate = (m['purchase_price'] as num?)?.toDouble();
                     final type = _classifyType(m);
                     return DataRow(cells: [
-                      DataCell(Text(m['name']?.toString() ?? '',
+                      DataCell(Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(m['name']?.toString() ?? '',
+                              style: const TextStyle(fontWeight: FontWeight.w700)),
+                          Text(
+                            '${m['manufacturer'] ?? '—'} • $type',
+                            style: const TextStyle(fontSize: 11, color: TwColors.slate500),
+                          ),
+                        ],
+                      )),
+                      DataCell(TwBadge(
+                        label: outOfStock
+                            ? 'Out of stock'
+                            : (low ? 'Limited stock' : 'In stock'),
+                        color: outOfStock
+                            ? TwColors.rose700
+                            : (low ? TwColors.amber700 : TwColors.emerald700),
+                        bg: outOfStock
+                            ? TwColors.rose50
+                            : (low ? TwColors.amber50 : TwColors.emerald50),
+                        border: outOfStock
+                            ? TwColors.rose200
+                            : (low ? TwColors.amber200 : TwColors.emerald200),
+                      )),
+                      DataCell(Text('$qty ${m['unit'] ?? ''}'.trim(),
                           style: const TextStyle(fontWeight: FontWeight.w700))),
-                      DataCell(Text(m['manufacturer']?.toString() ?? '—')),
-                      DataCell(TwBadge(
-                        label: type,
-                        color: TwColors.indigo800,
-                        bg: TwColors.indigo50,
-                        border: TwColors.indigo100,
+                      DataCell(Text('₹${m['mrp']}',
+                          style: const TextStyle(fontWeight: FontWeight.w700))),
+                      DataCell(Text(
+                        (pRate != null && pRate > 0) ? '₹${pRate.toStringAsFixed(2)}' : '—',
+                        style: const TextStyle(color: TwColors.slate600),
                       )),
-                      DataCell(TwBadge(
-                        label: '$qty ${m['unit'] ?? ''}'.trim(),
-                        color: low ? TwColors.rose700 : TwColors.emerald700,
-                        bg: low ? TwColors.rose50 : TwColors.emerald50,
-                        border: low ? TwColors.rose200 : TwColors.emerald200,
-                      )),
-                      DataCell(Text('₹${m['mrp']}')),
                       DataCell(Text(m['expiry_date']?.toString().split('T').first ?? '—')),
                       DataCell(IconButton(
                         icon: const Icon(Icons.edit_outlined, size: 18),
