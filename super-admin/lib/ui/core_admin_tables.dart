@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../core/api_client.dart';
+import '../core/tw_debounce.dart';
 import '../core/tw_theme.dart';
 import '../core/tw_toast.dart';
 import '../core/tw_widgets.dart';
@@ -120,6 +121,7 @@ class _AuditLogsViewState extends State<AuditLogsView> {
   int _total = 0;
   int _totalPages = 1;
   final _searchCtrl = TextEditingController();
+  final _searchDebouncer = TwDebouncer();
 
   @override
   void initState() {
@@ -129,6 +131,7 @@ class _AuditLogsViewState extends State<AuditLogsView> {
 
   @override
   void dispose() {
+    _searchDebouncer.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -265,7 +268,13 @@ class _AuditLogsViewState extends State<AuditLogsView> {
                       height: 42,
                       child: TextField(
                         controller: _searchCtrl,
+                        onChanged: (_) => _searchDebouncer.run(() {
+                          if (!mounted) return;
+                          _page = 1;
+                          _load();
+                        }),
                         onSubmitted: (_) {
+                          _searchDebouncer.cancel();
                           _page = 1;
                           _load();
                         },
@@ -278,6 +287,7 @@ class _AuditLogsViewState extends State<AuditLogsView> {
                           suffixIcon: IconButton(
                             icon: const Icon(Icons.search_rounded, size: 18),
                             onPressed: () {
+                              _searchDebouncer.cancel();
                               _page = 1;
                               _load();
                             },
@@ -449,6 +459,7 @@ class _UsersViewState extends State<UsersView> {
   int _total = 0;
   int _totalPages = 1;
   final _searchCtrl = TextEditingController();
+  final _searchDebouncer = TwDebouncer();
 
   @override
   void initState() {
@@ -458,6 +469,7 @@ class _UsersViewState extends State<UsersView> {
 
   @override
   void dispose() {
+    _searchDebouncer.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -575,7 +587,13 @@ class _UsersViewState extends State<UsersView> {
                       height: 42,
                       child: TextField(
                         controller: _searchCtrl,
+                        onChanged: (_) => _searchDebouncer.run(() {
+                          if (!mounted) return;
+                          _page = 1;
+                          _load();
+                        }),
                         onSubmitted: (_) {
+                          _searchDebouncer.cancel();
                           _page = 1;
                           _load();
                         },
@@ -588,6 +606,7 @@ class _UsersViewState extends State<UsersView> {
                           suffixIcon: IconButton(
                             icon: const Icon(Icons.search_rounded, size: 18),
                             onPressed: () {
+                              _searchDebouncer.cancel();
                               _page = 1;
                               _load();
                             },

@@ -925,4 +925,166 @@ describe('PharmaHub End-to-End SaaS Lifecycle', () => {
     assert.equal(tplSwitch.status, 200);
     assert.equal(tplSwitch.json.pharmacy.storefront_template, 'compact_catalog');
   });
+
+  test('Clinic & Medical Labs vertical: strict isolation, plan gating, Sun-Sat timings, bookings & manual payments', async () => {
+    // 1. Public clinic inquiry stays strictly separate from pharmacy inquiries
+    const cInq = await req('POST', '/api/public/clinic-inquiries', {
+      body: {
+        clinic_name: 'City Care Diagnostics',
+        entity_type: 'LAB',
+        owner_name: 'Dr. Neha Sharma',
+        contact_no: '+91 9829554433',
+        city: 'Jaipur',
+        state: 'Rajasthan',
+        plan_name: 'Clinic Growth',
+        billing_cycle: 'Monthly',
+        plan_price: '₹299/mo',
+      },
+    });
+    assert.equal(cInq.status, 201);
+
+    const pharmaInqs = await req('GET', '/api/super-admin/inquiries', { token: adminToken });
+    assert.equal(pharmaInqs.json.inquiries.some((i) => i.pharmacy_name === 'City Care Diagnostics'), false);
+
+    const clinicInqs = await req('GET', '/api/super-admin/clinic/inquiries', { token: adminToken });
+    assert.equal(clinicInqs.status, 200);
+    assert.equal(clinicInqs.json.inquiries.some((i) => i.clinic_name === 'City Care Diagnostics'), true);
+
+    // 2. Slug collision across Pharmacy & Clinic is blocked
+    const dupSlug = await req('POST', '/api/super-admin/clinic/clinics', {
+      token: adminToken,
+      body: {
+        name: 'Conflict Lab',
+        entityType: 'LAB',
+        ownerName: 'Dr. Test',
+        contactNo: '+91 9811112222',
+        city: 'Jaipur',
+        state: 'Rajasthan',
+        email: 'conflict@lab.in',
+        password: 'ClinicPass@1',
+        customSlug: 'gupta-medical-hall', // Already used by pharmacy!
+      },
+    });
+    assert.equal(dupSlug.status, 409);
+
+    // 3. Create Clinic on Basic plan (services + timings + dashboard only)
+    const createdC = await req('POST', '/api/super-admin/clinic/clinics', {
+      token: adminToken,
+      body: {
+        name: 'City Care Diagnostics',
+        entityType: 'BOTH',
+        ownerName: 'Dr. Neha Sharma',
+        contactNo: '+91 9829554433',
+        city: 'Jaipur',
+        state: 'Rajasthan',
+        email: 'neha@citycarelab.in',
+        password: 'ClinicPass@1',
+        planCode: 'clinic_basic',
+        planExpiresAt: new Date(Date.now() + 30 * 86400000).toISOString(),
+      },
+    });
+    assert.equal(createdC.status, 201);
+    const clinic = createdC.json.clinic;
+
+    // 4. Cross-portal login MUST fail (403 WRONG_PORTAL)
+    const wrongPortal = await req('POST', '/api/auth/login', {
+      body: { portal: 'owner', loginId: 'neha@citycarelab.in', password: 'ClinicPass@1' },
+    });
+    assert.equal(wrongPortal.status, 403);
+    assert.equal(wrongPortal.json.code, 'WRONG_PORTAL');
+
+    // Valid Clinic portal login succeeds
+    const cLogin = await req('POST', '/api/auth/login', {
+      body: { portal: 'clinic_owner', loginId: 'neha@citycarelab.in', password: 'ClinicPass@1' },
+    });
+    assert.equal(cLogin.status, 200);
+    assert.equal(cLogin.json.user.role, 'clinic_owner');
+    const cToken = cLogin.json.token;
+
+    // Clinic token CANNOT access Pharmacy owner endpoints
+    const crossApi = await req('GET', '/api/owner/profile', { token: cToken });
+    assert.equal(crossApi.status, 403);
+
+    // 5. Plan gating blocks online bookings, staff & payments on clinic_basic
+    assert.equal((await req('GET', '/api/clinic/staff', { token: cToken })).status, 403);
+    assert.equal((await req('GET', '/api/clinic/payments', { token: cToken })).status, 403);
+
+    // Admin upgrades clinic_basic features -> wrong password fails (401)
+    const badPwd = await req('PUT', '/api/super-admin/clinic/plans/clinic_basic', {
+      token: adminToken,
+      body: { name: 'Clinic Basic', price_monthly: 149, features: ['dashboard', 'services', 'timings', 'whatsapp_button', 'online_booking', 'payments', 'staff_management'], adminPassword: 'wrong' },
+    });
+    assert.equal(badPwd.status, 401);
+
+    // Correct password unlocks all features immediately
+    const goodPwd = await req('PUT', '/api/super-admin/clinic/plans/clinic_basic', {
+      token: adminToken,
+      body: { name: 'Clinic Basic', price_monthly: 149, features: ['dashboard', 'services', 'timings', 'whatsapp_button', 'online_booking', 'payments', 'staff_management'], adminPassword: 'ChangeMe@123!' },
+    });
+    assert.equal(goodPwd.status, 200);
+
+    // 6. Profile + WhatsApp, Services with price, Sun-Sat timings, Subdomain release, Public booking & Manual payment add/edit
+    await req('PUT', '/api/clinic/profile', {
+      token: cToken,
+      body: {
+        address: '45 MI Road',
+        registration_no: 'LAB-RJ-2026-09',
+        whatsapp_number: '919829554433',
+      },
+    });
+    const svc = await req('POST', '/api/clinic/services', {
+      token: cToken,
+      body: { name: 'Complete Blood Count (CBC)', category: 'Blood Test', price: 350, duration_mins: 15 },
+    });
+    assert.equal(svc.status, 201);
+
+    const timings = await req('GET', '/api/clinic/timings', { token: cToken });
+    assert.equal(timings.json.timings.length, 7);
+
+    const release = await req('POST', `/api/super-admin/clinic/clinics/${clinic.id}/subdomain`, {
+      token: adminToken,
+      body: { action: 'RELEASE' },
+    });
+    assert.equal(release.status, 200);
+
+    // Public clinic storefront + online booking submission
+    const pubClinic = await req('GET', `/api/public/clinic-storefront/${clinic.slug}`);
+    assert.equal(pubClinic.status, 200);
+    assert.equal(pubClinic.json.clinic.whatsappNumber, '919829554433');
+    assert.equal(pubClinic.json.services.length, 1);
+    assert.equal(pubClinic.json.timings.length, 7);
+
+    const booking = await req('POST', `/api/public/clinic-storefront/${clinic.slug}/bookings`, {
+      body: {
+        service_id: svc.json.service.id,
+        patient_name: 'Ramesh Kumar',
+        patient_phone: '+91 9829000011',
+        booking_date: new Date().toISOString().slice(0, 10),
+        booking_slot: 'Morning (9 AM – 12 PM)',
+      },
+    });
+    assert.equal(booking.status, 201);
+    assert.ok(booking.json.booking.booking_no.startsWith('BK-'));
+
+    // Manual payment record add + edit
+    const pay = await req('POST', '/api/clinic/payments', {
+      token: cToken,
+      body: {
+        patient_name: 'Ramesh Kumar',
+        service_name: 'Complete Blood Count (CBC)',
+        amount: 350,
+        payment_mode: 'UPI',
+        status: 'PENDING',
+      },
+    });
+    assert.equal(pay.status, 201);
+
+    const editedPay = await req('PUT', `/api/clinic/payments/${pay.json.payment.id}`, {
+      token: cToken,
+      body: { status: 'PAID', amount: 300 },
+    });
+    assert.equal(editedPay.status, 200);
+    assert.equal(editedPay.json.payment.status, 'PAID');
+    assert.equal(editedPay.json.payment.amount, 300);
+  });
 });

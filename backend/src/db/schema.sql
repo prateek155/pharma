@@ -53,8 +53,9 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   full_name VARCHAR(120) NOT NULL,
   phone VARCHAR(30),
-  role VARCHAR(20) NOT NULL CHECK (role IN ('super_admin', 'owner')),
+  role VARCHAR(20) NOT NULL CHECK (role IN ('super_admin', 'owner', 'clinic_owner')),
   pharmacy_id UUID REFERENCES pharmacies(id) ON DELETE SET NULL,
+  clinic_id UUID,
   must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
   password_change_deadline TIMESTAMPTZ,
   password_changed_at TIMESTAMPTZ,
@@ -76,6 +77,172 @@ CREATE TABLE IF NOT EXISTS document_records (
   plain_size_bytes INTEGER NOT NULL DEFAULT 0,
   encrypted_size_bytes INTEGER NOT NULL DEFAULT 0,
   uploaded_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ============================================================================
+-- CLINIC & MEDICAL LABS VERTICAL (100% Isolated from Pharmacy Tables)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS clinics (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name VARCHAR(160) NOT NULL,
+  entity_type VARCHAR(16) NOT NULL DEFAULT 'CLINIC'
+    CHECK (entity_type IN ('CLINIC', 'LAB', 'BOTH')),
+  slug VARCHAR(80) UNIQUE NOT NULL,
+  owner_name VARCHAR(120) NOT NULL,
+  contact_no VARCHAR(30) NOT NULL,
+  email VARCHAR(160),
+  address TEXT,
+  city VARCHAR(100) NOT NULL,
+  state VARCHAR(100) NOT NULL,
+  pincode VARCHAR(20),
+  registration_no VARCHAR(100),
+  whatsapp_number VARCHAR(20),
+  whatsapp_message VARCHAR(240),
+  about TEXT,
+  plan_code VARCHAR(40) NOT NULL DEFAULT 'clinic_basic',
+  plan_expires_at TIMESTAMPTZ,
+  is_premium_slug BOOLEAN NOT NULL DEFAULT FALSE,
+  profile_completed BOOLEAN NOT NULL DEFAULT FALSE,
+  subdomain_status VARCHAR(20) NOT NULL DEFAULT 'PENDING'
+    CHECK (subdomain_status IN ('PENDING', 'READY', 'ACTIVE', 'SUSPENDED')),
+  subdomain_released_at TIMESTAMPTZ,
+  subdomain_released_by UUID,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by UUID,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS clinic_plans (
+  code VARCHAR(40) PRIMARY KEY,
+  name VARCHAR(80) NOT NULL,
+  price_monthly NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  description TEXT,
+  features JSONB NOT NULL DEFAULT '[]'::jsonb,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS clinic_services (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  clinic_id UUID NOT NULL REFERENCES clinics(id) ON DELETE CASCADE,
+  name VARCHAR(180) NOT NULL,
+  category VARCHAR(100) NOT NULL DEFAULT 'Consultation',
+  price NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (price >= 0),
+  duration_mins INTEGER NOT NULL DEFAULT 20,
+  description TEXT,
+  is_available BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_clinic_services_clinic ON clinic_services(clinic_id);
+
+CREATE TABLE IF NOT EXISTS clinic_staff (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  clinic_id UUID NOT NULL REFERENCES clinics(id) ON DELETE CASCADE,
+  name VARCHAR(140) NOT NULL,
+  role_title VARCHAR(100) NOT NULL DEFAULT 'Staff',
+  qualification VARCHAR(120),
+  phone VARCHAR(30) NOT NULL,
+  monthly_salary NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_clinic_staff_clinic ON clinic_staff(clinic_id);
+
+CREATE TABLE IF NOT EXISTS clinic_timings (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  clinic_id UUID NOT NULL REFERENCES clinics(id) ON DELETE CASCADE,
+  day_of_week SMALLINT NOT NULL CHECK (day_of_week BETWEEN 0 AND 6),
+  is_open BOOLEAN NOT NULL DEFAULT TRUE,
+  open_time VARCHAR(10) NOT NULL DEFAULT '09:00',
+  close_time VARCHAR(10) NOT NULL DEFAULT '20:00',
+  break_start VARCHAR(10),
+  break_end VARCHAR(10),
+  UNIQUE (clinic_id, day_of_week)
+);
+
+CREATE TABLE IF NOT EXISTS clinic_bookings (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  clinic_id UUID NOT NULL REFERENCES clinics(id) ON DELETE CASCADE,
+  booking_no VARCHAR(40) NOT NULL,
+  service_id UUID REFERENCES clinic_services(id) ON DELETE SET NULL,
+  service_name_snapshot VARCHAR(180) NOT NULL,
+  service_price_snapshot NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  patient_name VARCHAR(140) NOT NULL,
+  patient_phone VARCHAR(30) NOT NULL,
+  booking_date DATE NOT NULL,
+  booking_slot VARCHAR(40),
+  notes TEXT,
+  status VARCHAR(20) NOT NULL DEFAULT 'PENDING'
+    CHECK (status IN ('PENDING', 'CONFIRMED', 'COMPLETED', 'CANCELLED')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_clinic_bookings_clinic ON clinic_bookings(clinic_id, booking_date DESC);
+
+CREATE TABLE IF NOT EXISTS clinic_payments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  clinic_id UUID NOT NULL REFERENCES clinics(id) ON DELETE CASCADE,
+  booking_id UUID REFERENCES clinic_bookings(id) ON DELETE SET NULL,
+  patient_name VARCHAR(140) NOT NULL,
+  service_name VARCHAR(180),
+  amount NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (amount >= 0),
+  payment_mode VARCHAR(30) NOT NULL DEFAULT 'CASH'
+    CHECK (payment_mode IN ('CASH', 'UPI', 'CARD', 'BANK_TRANSFER', 'OTHER')),
+  status VARCHAR(20) NOT NULL DEFAULT 'PAID'
+    CHECK (status IN ('PAID', 'PENDING', 'REFUNDED')),
+  payment_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  reference_no VARCHAR(100),
+  notes TEXT,
+  recorded_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_clinic_payments_clinic ON clinic_payments(clinic_id, payment_date DESC);
+
+CREATE TABLE IF NOT EXISTS clinic_inquiries (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  clinic_name VARCHAR(160) NOT NULL,
+  entity_type VARCHAR(16) NOT NULL DEFAULT 'CLINIC'
+    CHECK (entity_type IN ('CLINIC', 'LAB', 'BOTH')),
+  owner_name VARCHAR(120) NOT NULL,
+  contact_no VARCHAR(30) NOT NULL,
+  email VARCHAR(160),
+  city VARCHAR(100) NOT NULL,
+  state VARCHAR(100) NOT NULL,
+  plan_name VARCHAR(80),
+  billing_cycle VARCHAR(40),
+  plan_price VARCHAR(40),
+  message TEXT,
+  status VARCHAR(20) NOT NULL DEFAULT 'NEW'
+    CHECK (status IN ('NEW', 'CONTACTED', 'CONVERTED', 'CLOSED')),
+  admin_notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS clinic_subscriptions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  clinic_id UUID NOT NULL REFERENCES clinics(id) ON DELETE CASCADE,
+  plan_code VARCHAR(40),
+  plan_name VARCHAR(80) NOT NULL DEFAULT 'Clinic Basic',
+  billing_month VARCHAR(7) NOT NULL,
+  amount NUMERIC(12, 2) NOT NULL,
+  currency VARCHAR(10) NOT NULL DEFAULT 'INR',
+  status VARCHAR(20) NOT NULL DEFAULT 'PAID'
+    CHECK (status IN ('PAID', 'PENDING', 'OVERDUE', 'WAIVED')),
+  payment_mode VARCHAR(30) NOT NULL DEFAULT 'UPI',
+  reference_no VARCHAR(100),
+  paid_at TIMESTAMPTZ,
+  notes TEXT,
+  recorded_by UUID REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

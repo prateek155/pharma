@@ -3,6 +3,7 @@ const path = require('path');
 const bcrypt = require('bcryptjs');
 const env = require('../config/env');
 const { DEFAULT_PLANS, INITIAL_PREMIUM_SUBDOMAINS } = require('../config/featureRegistry');
+const { DEFAULT_CLINIC_PLANS } = require('../config/clinicFeatureRegistry');
 const { query, getPool } = require('../config/neon');
 
 async function initDatabase() {
@@ -51,6 +52,39 @@ async function initDatabase() {
         CHECK (doc_category IN ('license', 'shop_registration', 'shop_photo', 'pharmacist_photo', 'gst_certificate', 'other'));
     END $$;
   `);
+
+  // Ensure users supports clinic_owner role & clinic_id column on existing Neon DBs
+  await query(`
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS clinic_id UUID;
+    DO $$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'users_role_check'
+      ) THEN
+        ALTER TABLE users DROP CONSTRAINT users_role_check;
+      END IF;
+      ALTER TABLE users
+        ADD CONSTRAINT users_role_check
+        CHECK (role IN ('super_admin', 'owner', 'clinic_owner'));
+    END $$;
+  `);
+
+  // Seed default clinic plans (idempotent)
+  for (const plan of DEFAULT_CLINIC_PLANS) {
+    await query(
+      `INSERT INTO clinic_plans (code, name, price_monthly, description, features, sort_order, is_active)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, TRUE)
+       ON CONFLICT (code) DO NOTHING`,
+      [
+        plan.code,
+        plan.name,
+        plan.price_monthly,
+        plan.description,
+        JSON.stringify(plan.features),
+        plan.sort_order,
+      ]
+    );
+  }
 
   // Seed default plans (idempotent — preserves Admin customizations once created)
   for (const plan of DEFAULT_PLANS) {

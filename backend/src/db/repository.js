@@ -532,10 +532,15 @@ async function createPharmacyWithOwner({
 
   return withTransaction(async (client) => {
     let slug = null;
+    const isTakenAcross = async (candidate) => {
+      const p = await client.query('SELECT 1 FROM pharmacies WHERE slug = $1 LIMIT 1', [candidate]);
+      if (p.rowCount > 0) return true;
+      const c = await client.query('SELECT 1 FROM clinics WHERE slug = $1 LIMIT 1', [candidate]);
+      return c.rowCount > 0;
+    };
     if (customSlug) {
       const cleaned = slugifyPharmacyName(customSlug);
-      const exists = await client.query('SELECT 1 FROM pharmacies WHERE slug = $1 LIMIT 1', [cleaned]);
-      if (exists.rowCount > 0) {
+      if (await isTakenAcross(cleaned)) {
         const err = new Error(`Subdomain "${cleaned}" is already taken.`);
         err.statusCode = 409;
         throw err;
@@ -543,27 +548,19 @@ async function createPharmacyWithOwner({
       slug = cleaned;
     } else {
       const baseSlug = slugifyPharmacyName(name) || 'pharmacy';
-      const checkBase = await client.query('SELECT 1 FROM pharmacies WHERE slug = $1 LIMIT 1', [baseSlug]);
-      if (checkBase.rowCount === 0) {
+      if (!(await isTakenAcross(baseSlug))) {
         slug = baseSlug;
       } else {
         const citySlug = slugifyPharmacyName(city || '');
         const cityCandidate = citySlug ? `${baseSlug}-${citySlug}` : baseSlug;
-        const checkCity = citySlug
-          ? await client.query('SELECT 1 FROM pharmacies WHERE slug = $1 LIMIT 1', [cityCandidate])
-          : { rowCount: 1 };
-        if (citySlug && checkCity.rowCount === 0) {
+        if (citySlug && !(await isTakenAcross(cityCandidate))) {
           slug = cityCandidate;
         } else {
           let counter = 2;
-          while (true) {
-            const candidate = `${cityCandidate}-${counter++}`;
-            const check = await client.query('SELECT 1 FROM pharmacies WHERE slug = $1 LIMIT 1', [candidate]);
-            if (check.rowCount === 0) {
-              slug = candidate;
-              break;
-            }
+          while (await isTakenAcross(`${cityCandidate}-${counter}`)) {
+            counter++;
           }
+          slug = `${cityCandidate}-${counter}`;
         }
       }
     }
@@ -3769,6 +3766,7 @@ async function deletePremiumSubdomain(id) {
 
 module.exports = {
   useMock,
+  getMock,
   sanitizeUser,
   logAudit,
   listAuditLogs,

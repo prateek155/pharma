@@ -81,6 +81,7 @@
       let activeCategory = 'All';
       let availFilter = 'ALL'; // ALL | IN | OUT
       let query = '';
+      let searchTimer = null;
 
       function esc(val) {
         return String(val ?? '')
@@ -465,7 +466,11 @@
           inp.value = query;
           inp.addEventListener('input', (e) => {
             query = e.target.value;
-            renderTemplate(true, e.target.selectionStart || query.length);
+            const caret = e.target.selectionStart || query.length;
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(() => {
+              renderTemplate(true, caret);
+            }, 200);
           });
           if (refocus) {
             inp.focus();

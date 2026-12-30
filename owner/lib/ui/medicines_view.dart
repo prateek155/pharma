@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../core/api_client.dart';
+import '../core/tw_debounce.dart';
 import '../core/tw_theme.dart';
 import '../core/tw_toast.dart';
 import '../core/tw_widgets.dart';
@@ -59,6 +60,7 @@ class _MedicinesViewState extends State<MedicinesView> {
   bool _lowStockOnly = false;
   String _selectedType = 'All';
   final _searchCtrl = TextEditingController();
+  final _searchDebouncer = TwDebouncer();
   List<dynamic> _medicines = [];
 
   @override
@@ -69,6 +71,7 @@ class _MedicinesViewState extends State<MedicinesView> {
 
   @override
   void dispose() {
+    _searchDebouncer.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -603,13 +606,20 @@ class _MedicinesViewState extends State<MedicinesView> {
                       height: 40,
                       child: TextField(
                         controller: _searchCtrl,
-                        onSubmitted: (_) => _load(),
+                        onChanged: (_) => _searchDebouncer.run(_load),
+                        onSubmitted: (_) {
+                          _searchDebouncer.cancel();
+                          _load();
+                        },
                         decoration: InputDecoration(
                           hintText: 'Search medicine or company...',
                           contentPadding: const EdgeInsets.symmetric(horizontal: 14),
                           suffixIcon: IconButton(
                             icon: const Icon(Icons.search, size: 18),
-                            onPressed: _load,
+                            onPressed: () {
+                              _searchDebouncer.cancel();
+                              _load();
+                            },
                           ),
                         ),
                       ),

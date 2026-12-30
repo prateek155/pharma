@@ -3,6 +3,7 @@ import '../core/api_client.dart';
 import '../core/tw_theme.dart';
 import 'admin_sections_view.dart';
 import 'chat_view.dart';
+import 'clinics_admin_view.dart';
 import 'core_admin_tables.dart';
 import 'dashboard_view.dart';
 import 'extra_admin_views.dart';
@@ -29,8 +30,8 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
   // Exact sidebar order: Privacy & Terms removed, Expiry/Reports/Doctors/Settings added,
   // and NO Upgrade to Pro card at bottom!
   static const _items = [
-    _NavItem('Dashboard', Icons.grid_view_rounded),
-    _NavItem('Pharmacies', Icons.local_pharmacy_outlined),
+    _NavItem('Dashboard', Icons.grid_view_rounded, section: 'PLATFORM'),
+    _NavItem('Pharmacies', Icons.local_pharmacy_outlined, section: 'PHARMACY PORTAL'),
     _NavItem('All Users', Icons.people_outline_rounded),
     _NavItem('Audit Logs', Icons.policy_outlined),
     _NavItem('Update History', Icons.history_rounded),
@@ -43,6 +44,9 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
     _NavItem('Expiry Management', Icons.event_busy_outlined),
     _NavItem('Reports & Analytics', Icons.bar_chart_rounded),
     _NavItem('Settings', Icons.settings_outlined),
+    _NavItem('Clinics & Labs', Icons.local_hospital_outlined, section: 'CLINIC & LAB PORTAL'),
+    _NavItem('Clinic Plans', Icons.card_membership_outlined),
+    _NavItem('Clinic Inquiries', Icons.contact_mail_outlined),
   ];
 
   Widget _buildBody() {
@@ -76,6 +80,14 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
         return const ExpiryManagementView();
       case 12:
         return const ReportsAnalyticsView();
+      case 13:
+        return SettingsView(user: widget.user);
+      case 14:
+        return const ClinicsAdminView(key: ValueKey('clinics-0'), initialTab: 0);
+      case 15:
+        return const ClinicsAdminView(key: ValueKey('clinics-1'), initialTab: 1);
+      case 16:
+        return const ClinicsAdminView(key: ValueKey('clinics-2'), initialTab: 2);
       default:
         return SettingsView(user: widget.user);
     }
@@ -148,7 +160,7 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
                 itemBuilder: (_, i) {
                   final it = _items[i];
                   final active = _index == i;
-                  return Padding(
+                  final navBtn = Padding(
                     padding: const EdgeInsets.only(bottom: 4),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(12),
@@ -200,6 +212,27 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
                       ),
                     ),
                   );
+                  if (it.section != null && i > 0) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(10, 14, 10, 6),
+                          child: Text(
+                            it.section!,
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.9,
+                              color: TwColors.slate400,
+                            ),
+                          ),
+                        ),
+                        navBtn,
+                      ],
+                    );
+                  }
+                  return navBtn;
                 },
               ),
             ),
@@ -676,7 +709,8 @@ class _DropdownHoverItemState extends State<_DropdownHoverItem> {
 }
 
 class _NavItem {
-  const _NavItem(this.label, this.icon);
+  const _NavItem(this.label, this.icon, {this.section});
   final String label;
   final IconData icon;
+  final String? section;
 }

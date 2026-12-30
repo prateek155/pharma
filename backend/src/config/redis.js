@@ -10,6 +10,9 @@ const CACHE_TTL = Object.freeze({
   OWNER_MEDICINES: 15 * 60, // 15 minutes (900s) — invalidated on medicine/bill/daily-sales changes
   PUBLIC_PHARMACY: 24 * 60 * 60, // 24 hours (86,400s) — invalidated on profile/subdomain/delete changes
   PUBLIC_MEDICINES: 20 * 60, // 20 minutes (1,200s) — invalidated on medicine/bill/daily-sales/subdomain changes
+  CLINIC_PROFILE: 15 * 24 * 60 * 60, // 15 days — invalidated on clinic profile/plan/subdomain changes
+  PUBLIC_CLINIC_INFO: 24 * 60 * 60, // 24 hours — invalidated on clinic profile/timings/subdomain changes
+  PUBLIC_CLINIC_SERVICES: 20 * 60, // 20 minutes — invalidated on clinic services add/edit/delete
 });
 
 function cleanRedisUrl(raw) {

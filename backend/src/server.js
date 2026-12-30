@@ -14,10 +14,13 @@ const { errorHandler, notFoundHandler } = require('./middleware/errorHandler');
 const { attachSocketServer } = require('./services/socketService');
 const { startNightlySalesSyncScheduler } = require('./services/dailySalesSyncService');
 const repo = require('./db/repository');
+const clinicRepo = require('./db/clinicRepository');
 
 const authRoutes = require('./routes/authRoutes');
 const superAdminRoutes = require('./routes/superAdminRoutes');
 const ownerRoutes = require('./routes/ownerRoutes');
+const clinicRoutes = require('./routes/clinicRoutes');
+const clinicAdminRoutes = require('./routes/clinicAdminRoutes');
 const documentRoutes = require('./routes/documentRoutes');
 const chatRoutes = require('./routes/chatRoutes');
 const publicRoutes = require('./routes/publicRoutes');
@@ -63,8 +66,10 @@ app.use(resolveSubdomain);
 // API Routes
 app.use('/api/public', publicRoutes);
 app.use('/api/auth', authRoutes);
+app.use('/api/super-admin/clinic', clinicAdminRoutes);
 app.use('/api/super-admin', superAdminRoutes);
 app.use('/api/owner', ownerRoutes);
+app.use('/api/clinic', clinicRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api/chat', chatRoutes);
 
@@ -80,14 +85,22 @@ app.get('/terms-of-use', (_req, res) => {
   res.sendFile(path.join(publicDir, 'terms-of-use.html'));
 });
 
-// Direct path fallback for local preview: http://localhost:4000/p/gupta-pharmacy
+// Direct path fallback for local preview: /p/:slug (Pharmacy) & /c/:slug (Clinic/Lab)
 app.get('/p/:slug', (_req, res) => {
   res.sendFile(path.join(publicDir, 'storefront.html'));
 });
 
-// Wildcard subdomain handler: https://gupta-pharmacy.pharmahub.in/
-app.get('/', (req, res) => {
+app.get('/c/:slug', (_req, res) => {
+  res.sendFile(path.join(publicDir, 'clinic_storefront.html'));
+});
+
+// Wildcard subdomain handler: serves Pharmacy OR Clinic/Lab page automatically with zero collision
+app.get('/', async (req, res) => {
   if (req.pharmacySubdomainSlug) {
+    const clinicMatch = await clinicRepo.getClinicBySlug(req.pharmacySubdomainSlug).catch(() => null);
+    if (clinicMatch) {
+      return res.sendFile(path.join(publicDir, 'clinic_storefront.html'));
+    }
     return res.sendFile(path.join(publicDir, 'storefront.html'));
   }
   return res.json({

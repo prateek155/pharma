@@ -9,6 +9,7 @@ const {
 } = require('../config/featureRegistry');
 const { CACHE_TTL, cacheGet, cacheSet } = require('../config/redis');
 const repo = require('../db/repository');
+const clinicRepo = require('../db/clinicRepository');
 
 const router = express.Router();
 
@@ -52,13 +53,14 @@ router.get('/subdomain/check', async (req, res, next) => {
       });
     }
     const existingPharmacy = await repo.getPharmacyBySlug(slug);
-    if (existingPharmacy) {
+    const existingClinic = await clinicRepo.getClinicBySlug(slug);
+    if (existingPharmacy || existingClinic) {
       return res.json({
         slug,
         available: false,
         reserved: false,
-        isPremium: Boolean(existingPharmacy.is_premium_slug),
-        reason: 'This subdomain is already taken by another pharmacy.',
+        isPremium: Boolean(existingPharmacy?.is_premium_slug || existingClinic?.is_premium_slug),
+        reason: 'This subdomain is already taken.',
       });
     }
     const premiumEntry = await repo.getPremiumSubdomainBySlug(slug);
@@ -249,5 +251,155 @@ router.all('/storefront*', (_req, res) => {
     error: 'Public pharmacy subdomain is strictly read-only. Modifications are forbidden.',
   });
 });
+
+// ============================================================================
+// CLINIC & MEDICAL LAB PUBLIC ENDPOINTS (Completely Isolated!)
+// ============================================================================
+const clinicInquirySchema = z.object({
+  clinic_name: z.string().min(2).max(160),
+  entity_type: z.enum(['CLINIC', 'LAB', 'BOTH']).default('CLINIC'),
+  owner_name: z.string().min(2).max(120),
+  contact_no: z.string().min(6).max(30),
+  email: z.string().email().optional().or(z.literal('')),
+  city: z.string().min(2).max(100),
+  state: z.string().min(2).max(100),
+  plan_name: z.string().max(80).optional().nullable(),
+  billing_cycle: z.string().max(40).optional().nullable(),
+  plan_price: z.string().max(40).optional().nullable(),
+  message: z.string().max(1000).optional(),
+});
+
+router.get('/clinic-plans', async (_req, res, next) => {
+  try {
+    return res.json({ plans: await clinicRepo.listClinicPlans() });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/clinic-inquiries', async (req, res, next) => {
+  try {
+    const parsed = clinicInquirySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid inquiry.' });
+    }
+    const created = await clinicRepo.createClinicInquiry({
+      ...parsed.data,
+      email: parsed.data.email || null,
+    });
+    return res.status(201).json({
+      message: 'Thank you! Our Clinic & Lab onboarding team will contact you shortly.',
+      inquiryId: created.id,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+async function handleClinicStorefront(req, res, next) {
+  try {
+    const slug = String(req.params.slug || req.pharmacySubdomainSlug || '').trim().toLowerCase();
+    if (!slug) return res.status(400).json({ error: 'Clinic/Lab subdomain slug required.' });
+
+    const infoKey = `public-clinic:info:${slug}`;
+    const servicesKey = `public-clinic:services:${slug}`;
+
+    let infoEntry = await cacheGet(infoKey);
+    if (!infoEntry) {
+      const clinic = await clinicRepo.getClinicBySlug(slug);
+      if (!clinic || clinic.subdomain_status !== 'ACTIVE' || !clinic.is_active) {
+        return res.status(404).json({
+          error: 'This clinic/lab public page is not released or currently unavailable.',
+        });
+      }
+      const access = await clinicRepo.buildClinicAccessInfo(clinic);
+      const timings = access.enabledFeatures.includes('timings')
+        ? await clinicRepo.getClinicTimings(clinic.id)
+        : [];
+      infoEntry = {
+        clinicId: clinic.id,
+        publicClinic: {
+          name: clinic.name,
+          entityType: clinic.entity_type,
+          slug: clinic.slug,
+          publicUrl: `https://${clinic.slug}.${env.appDomain}`,
+          ownerName: clinic.owner_name,
+          contactNo: clinic.contact_no,
+          address: clinic.address,
+          city: clinic.city,
+          state: clinic.state,
+          pincode: clinic.pincode,
+          registrationNo: clinic.registration_no,
+          about: clinic.about,
+          whatsappNumber: access.enabledFeatures.includes('whatsapp_button')
+            ? clinic.whatsapp_number || null
+            : null,
+          whatsappMessage: access.enabledFeatures.includes('whatsapp_button')
+            ? clinic.whatsapp_message || null
+            : null,
+          onlineBookingEnabled: access.enabledFeatures.includes('online_booking'),
+        },
+        timings,
+      };
+      await cacheSet(infoKey, infoEntry, CACHE_TTL.PUBLIC_CLINIC_INFO);
+    }
+
+    let services = await cacheGet(servicesKey);
+    if (!services) {
+      services = await clinicRepo.listClinicServices(infoEntry.clinicId, { publicOnly: true });
+      await cacheSet(servicesKey, services, CACHE_TTL.PUBLIC_CLINIC_SERVICES);
+    }
+
+    return res.json({
+      clinic: infoEntry.publicClinic,
+      timings: infoEntry.timings,
+      services,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+router.get('/clinic-storefront/:slug', handleClinicStorefront);
+router.get('/clinic-storefront', handleClinicStorefront);
+
+const publicBookingSchema = z.object({
+  service_id: z.string().optional().nullable(),
+  patient_name: z.string().min(2).max(140),
+  patient_phone: z.string().min(6).max(30),
+  booking_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  booking_slot: z.string().max(60).optional(),
+  notes: z.string().max(400).optional(),
+});
+
+async function handlePublicBooking(req, res, next) {
+  try {
+    const slug = String(req.params.slug || req.pharmacySubdomainSlug || '').trim().toLowerCase();
+    const clinic = await clinicRepo.getClinicBySlug(slug);
+    if (!clinic || clinic.subdomain_status !== 'ACTIVE' || !clinic.is_active) {
+      return res.status(404).json({ error: 'Clinic/Lab page not available for booking.' });
+    }
+    const access = await clinicRepo.buildClinicAccessInfo(clinic);
+    if (!access.enabledFeatures.includes('online_booking')) {
+      return res.status(403).json({
+        error: 'Online booking is not enabled on this clinic plan.',
+      });
+    }
+    const parsed = publicBookingSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid booking details.' });
+    }
+    const booking = await clinicRepo.createClinicBooking(clinic.id, parsed.data);
+    return res.status(201).json({
+      booking,
+      message: `Booking request submitted! Ref: ${booking.booking_no}`,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+router.post('/clinic-storefront/:slug/bookings', handlePublicBooking);
+router.post('/clinic-storefront/bookings', handlePublicBooking);
 
 module.exports = router;

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import '../core/api_client.dart';
+import '../core/tw_debounce.dart';
 import '../core/tw_theme.dart';
 import '../core/tw_toast.dart';
 import '../core/tw_widgets.dart';
@@ -62,6 +63,7 @@ class _DailySalesViewState extends State<DailySalesView> {
   final TextEditingController _customerCtrl = TextEditingController();
   final TextEditingController _sellCtrl = TextEditingController();
   final TextEditingController _searchFilterCtrl = TextEditingController();
+  final TwDebouncer _searchDebouncer = TwDebouncer();
   final FocusNode _sellFocus = FocusNode();
   FocusNode? _medFocusRef;
 
@@ -73,6 +75,7 @@ class _DailySalesViewState extends State<DailySalesView> {
 
   @override
   void dispose() {
+    _searchDebouncer.dispose();
     _customerCtrl.dispose();
     _sellCtrl.dispose();
     _searchFilterCtrl.dispose();
@@ -1329,7 +1332,15 @@ class _DailySalesViewState extends State<DailySalesView> {
                                 )
                               : null,
                         ),
+                        onChanged: (v) {
+                          _searchDebouncer.run(() {
+                            if (!mounted) return;
+                            setState(() => _searchQuery = v);
+                            _load();
+                          });
+                        },
                         onSubmitted: (v) {
+                          _searchDebouncer.cancel();
                           setState(() => _searchQuery = v);
                           _load();
                         },

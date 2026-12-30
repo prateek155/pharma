@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const env = require('../config/env');
 const { slugifyPharmacyName } = require('../config/crypto');
 const { DEFAULT_PLANS, INITIAL_PREMIUM_SUBDOMAINS } = require('../config/featureRegistry');
+const { DEFAULT_CLINIC_PLANS } = require('../config/clinicFeatureRegistry');
 
 function uuid() {
   return crypto.randomUUID();
@@ -32,6 +33,7 @@ function createMockStore() {
         phone: null,
         role: 'super_admin',
         pharmacy_id: null,
+        clinic_id: null,
         must_change_password: false,
         password_change_deadline: null,
         password_changed_at: iso(),
@@ -74,19 +76,43 @@ function createMockStore() {
       created_by: superAdminId,
       created_at: iso(),
     })),
+    // Completely isolated Clinic & Medical Labs collections
+    clinics: [],
+    clinic_plans: DEFAULT_CLINIC_PLANS.map((p) => ({
+      ...p,
+      features: [...p.features],
+      is_active: true,
+      updated_by: null,
+      created_at: iso(),
+      updated_at: iso(),
+    })),
+    clinic_services: [],
+    clinic_staff: [],
+    clinic_timings: [],
+    clinic_bookings: [],
+    clinic_payments: [],
+    clinic_inquiries: [],
+    clinic_subscriptions: [],
   };
 
+  function slugTakenAcrossVerticals(candidate) {
+    return (
+      state.pharmacies.some((p) => p.slug === candidate) ||
+      state.clinics.some((c) => c.slug === candidate)
+    );
+  }
+
   function uniqueSlug(baseName, cityName = '') {
-    const base = slugifyPharmacyName(baseName) || 'pharmacy';
-    if (!state.pharmacies.some((p) => p.slug === base)) return base;
+    const base = slugifyPharmacyName(baseName) || 'store';
+    if (!slugTakenAcrossVerticals(base)) return base;
     const citySlug = slugifyPharmacyName(cityName || '');
     const cityCandidate = citySlug ? `${base}-${citySlug}` : base;
-    if (citySlug && !state.pharmacies.some((p) => p.slug === cityCandidate)) {
+    if (citySlug && !slugTakenAcrossVerticals(cityCandidate)) {
       return cityCandidate;
     }
     let counter = 2;
     let slug = `${cityCandidate}-${counter}`;
-    while (state.pharmacies.some((p) => p.slug === slug)) {
+    while (slugTakenAcrossVerticals(slug)) {
       slug = `${cityCandidate}-${++counter}`;
     }
     return slug;

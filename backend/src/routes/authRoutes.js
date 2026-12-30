@@ -5,6 +5,7 @@ const { z } = require('zod');
 const env = require('../config/env');
 const { getFirebaseServices } = require('../config/firebase');
 const repo = require('../db/repository');
+const clinicRepo = require('../db/clinicRepository');
 const { authenticate } = require('../middleware/auth');
 const {
   checkOwnerLoginLock,
@@ -18,7 +19,7 @@ const router = express.Router();
 const loginSchema = z.object({
   loginId: z.string().min(2).max(160),
   password: z.string().min(4).max(128),
-  portal: z.enum(['super_admin', 'owner']).optional(),
+  portal: z.enum(['super_admin', 'owner', 'clinic_owner']).optional(),
 });
 
 const changePasswordSchema = z.object({
@@ -99,7 +100,7 @@ router.post('/login', async (req, res, next) => {
 
     const ok = await bcrypt.compare(password, user.password_hash);
     if (!ok) {
-      if (user.role === 'owner') {
+      if (user.role === 'owner' || user.role === 'clinic_owner') {
         const fail = await recordOwnerFailedLogin(loginId, req.ip);
         if (fail.locked) {
           return res.status(429).json({
@@ -116,14 +117,29 @@ router.post('/login', async (req, res, next) => {
       return res.status(401).json({ error: 'Invalid login ID or password.' });
     }
 
-    // Success -> clear owner failed attempts counter
-    if (user.role === 'owner') {
+    // Strict portal isolation: prevent cross-login between Pharmacy, Clinic/Lab & Admin
+    if (portal && user.role !== portal) {
+      const targetName =
+        user.role === 'clinic_owner'
+          ? 'Clinic & Lab'
+          : user.role === 'owner'
+            ? 'Pharmacy Owner'
+            : 'Super Admin';
+      return res.status(403).json({
+        code: 'WRONG_PORTAL',
+        error: `This account belongs to the ${targetName} portal. Please sign in on the correct portal.`,
+      });
+    }
+
+    // Success -> clear failed attempts counter
+    if (user.role === 'owner' || user.role === 'clinic_owner') {
       await clearOwnerFailedLogin(loginId, req.ip);
     }
 
     await repo.markUserLogin(user.id);
     const safeUser = repo.sanitizeUser(user);
     const pharmacy = safeUser.pharmacy_id ? await repo.getPharmacyById(safeUser.pharmacy_id) : null;
+    const clinic = safeUser.clinic_id ? await clinicRepo.getClinicById(safeUser.clinic_id) : null;
     const token = issueJwt(safeUser);
 
     await repo.logAudit({
@@ -141,7 +157,12 @@ router.post('/login', async (req, res, next) => {
     const deadlineMs = safeUser.password_change_deadline
       ? new Date(safeUser.password_change_deadline).getTime()
       : null;
-    const access = pharmacy ? await repo.buildPharmacyAccessInfo(pharmacy) : null;
+    const access =
+      safeUser.role === 'clinic_owner'
+        ? await clinicRepo.buildClinicAccessInfo(clinic)
+        : pharmacy
+          ? await repo.buildPharmacyAccessInfo(pharmacy)
+          : null;
 
     return res.json({
       token,
@@ -149,11 +170,18 @@ router.post('/login', async (req, res, next) => {
       pharmacy: pharmacy
         ? { ...pharmacy, public_url: `https://${pharmacy.slug}.${env.appDomain}` }
         : null,
+      clinic: clinic
+        ? { ...clinic, public_url: `https://${clinic.slug}.${env.appDomain}` }
+        : null,
       access,
       gates: {
         mustChangePassword: Boolean(safeUser.must_change_password),
         passwordDeadlineExpired: Boolean(safeUser.must_change_password && deadlineMs && Date.now() > deadlineMs),
-        profileCompleted: pharmacy ? Boolean(pharmacy.profile_completed) : true,
+        profileCompleted: pharmacy
+          ? Boolean(pharmacy.profile_completed)
+          : clinic
+            ? Boolean(clinic.profile_completed)
+            : true,
       },
     });
   } catch (err) {
@@ -166,21 +194,36 @@ router.get('/me', authenticate, async (req, res, next) => {
     const pharmacy = req.user.pharmacy_id
       ? await repo.getPharmacyById(req.user.pharmacy_id)
       : null;
+    const clinic = req.user.clinic_id
+      ? await clinicRepo.getClinicById(req.user.clinic_id)
+      : null;
     const deadlineMs = req.user.password_change_deadline
       ? new Date(req.user.password_change_deadline).getTime()
       : null;
-    const access = pharmacy ? await repo.buildPharmacyAccessInfo(pharmacy) : null;
+    const access =
+      req.user.role === 'clinic_owner'
+        ? await clinicRepo.buildClinicAccessInfo(clinic)
+        : pharmacy
+          ? await repo.buildPharmacyAccessInfo(pharmacy)
+          : null;
 
     return res.json({
       user: req.user,
       pharmacy: pharmacy
         ? { ...pharmacy, public_url: `https://${pharmacy.slug}.${env.appDomain}` }
         : null,
+      clinic: clinic
+        ? { ...clinic, public_url: `https://${clinic.slug}.${env.appDomain}` }
+        : null,
       access,
       gates: {
         mustChangePassword: Boolean(req.user.must_change_password),
         passwordDeadlineExpired: Boolean(req.user.must_change_password && deadlineMs && Date.now() > deadlineMs),
-        profileCompleted: pharmacy ? Boolean(pharmacy.profile_completed) : true,
+        profileCompleted: pharmacy
+          ? Boolean(pharmacy.profile_completed)
+          : clinic
+            ? Boolean(clinic.profile_completed)
+            : true,
       },
     });
   } catch (err) {
