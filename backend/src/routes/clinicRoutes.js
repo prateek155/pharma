@@ -138,6 +138,35 @@ router.post('/services', requireClinicFeature('services'), async (req, res, next
   }
 });
 
+// Bulk Import Services / Lab Tests (CSV parsed rows or JSON array, max 500 per request)
+router.post('/services/bulk-import', requireClinicFeature('services'), async (req, res, next) => {
+  try {
+    const list = Array.isArray(req.body?.services) ? req.body.services : [];
+    if (!list.length) {
+      return res.status(400).json({ error: 'Provide at least one service or lab test row to import.' });
+    }
+    const created = [];
+    const errors = [];
+    for (let i = 0; i < Math.min(list.length, 500); i++) {
+      const parsed = serviceSchema.safeParse(list[i]);
+      if (!parsed.success) {
+        errors.push({ row: i + 1, error: parsed.error.issues[0]?.message || 'Invalid row' });
+        continue;
+      }
+      const svc = await clinicRepo.createClinicService(req.user.clinic_id, parsed.data);
+      created.push(svc);
+    }
+    await cacheDel(`public-clinic:services:${req.clinic.slug}`);
+    return res.status(201).json({
+      importedCount: created.length,
+      failedCount: errors.length,
+      errors,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 router.put('/services/:id', requireClinicFeature('services'), async (req, res, next) => {
   try {
     const parsed = serviceSchema.partial().safeParse(req.body);

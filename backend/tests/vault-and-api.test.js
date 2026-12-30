@@ -1038,6 +1038,26 @@ describe('PharmaHub End-to-End SaaS Lifecycle', () => {
     });
     assert.equal(svc.status, 201);
 
+    // Bulk import clinic services & lab tests + verify serviceDistribution donut data
+    const bulkSvc = await req('POST', '/api/clinic/services/bulk-import', {
+      token: cToken,
+      body: {
+        services: [
+          { name: 'Lipid Profile', category: 'Pathology', price: 550, duration_mins: 15 },
+          { name: 'Chest X-Ray', category: 'Radiology', price: 450, duration_mins: 20 },
+          { name: 'Doctor Consultation', category: 'Consultation', price: 300, duration_mins: 15 },
+        ],
+      },
+    });
+    assert.equal(bulkSvc.status, 201);
+    assert.equal(bulkSvc.json.importedCount, 3);
+
+    const cDash = await req('GET', '/api/clinic/dashboard', { token: cToken });
+    assert.equal(cDash.status, 200);
+    assert.equal(cDash.json.stats.totalServices, 4);
+    assert.ok(Array.isArray(cDash.json.serviceDistribution));
+    assert.equal(cDash.json.serviceDistribution.length, 4);
+
     const timings = await req('GET', '/api/clinic/timings', { token: cToken });
     assert.equal(timings.json.timings.length, 7);
 
@@ -1051,7 +1071,7 @@ describe('PharmaHub End-to-End SaaS Lifecycle', () => {
     const pubClinic = await req('GET', `/api/public/clinic-storefront/${clinic.slug}`);
     assert.equal(pubClinic.status, 200);
     assert.equal(pubClinic.json.clinic.whatsappNumber, '919829554433');
-    assert.equal(pubClinic.json.services.length, 1);
+    assert.equal(pubClinic.json.services.length, 4);
     assert.equal(pubClinic.json.timings.length, 7);
 
     const booking = await req('POST', `/api/public/clinic-storefront/${clinic.slug}/bookings`, {

@@ -1112,6 +1112,20 @@ async function getClinicDashboard(clinicId) {
     .filter((p) => p.status === 'PENDING')
     .reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
+  // Service category distribution for Dashboard Donut Circle Chart
+  const distMap = new Map();
+  for (const s of services) {
+    const cat = String(s.category || 'Other').trim() || 'Other';
+    distMap.set(cat, (distMap.get(cat) || 0) + 1);
+  }
+  const serviceDistribution = Array.from(distMap.entries())
+    .map(([category, count]) => ({
+      category,
+      count,
+      percent: services.length ? Math.round((count / services.length) * 100) : 0,
+    }))
+    .sort((a, b) => b.count - a.count);
+
   return {
     clinic: attachClinicUrl(clinic),
     stats: {
@@ -1124,6 +1138,7 @@ async function getClinicDashboard(clinicId) {
       totalCollected,
       pendingPayments,
     },
+    serviceDistribution,
     recentBookings: bookings.slice(0, 6),
     recentPayments: payments.slice(0, 6),
   };
